@@ -1,5 +1,5 @@
 const withBasePath = (path) => `${window.pikaraokeConfig.basePath}${path}`;
-let socket = io({ path: window.pikaraokeConfig.socketioPath });
+const socket = window.socket = io({ path: window.pikaraokeConfig.socketioPath });
 let mouseTimer = null;
 let cursorVisible = false;
 let nowPlaying = {};
@@ -24,6 +24,29 @@ let scoreReviews = {
   high: ["Great job!"],
 };
 let isMaster = false;
+let awaitingState = true;
+let previewActive = false;
+const scoreSounds = new Set();
+
+function updateAudioOutput() {
+  const enabled = isMaster && socket.connected && !awaitingState && !previewActive;
+  const video = getVideoPlayer(), music = getBackgroundMusicPlayer();
+  if (video) video.muted = !enabled || !currentVideoUrl || currentVideoUrl !== nowPlaying.now_playing_url;
+  if (music) music.muted = !enabled || !shouldBackgroundMediaPlay();
+  for (const sound of scoreSounds) sound.muted = !enabled || !isScoreShown;
+}
+
+function silenceScreen() {
+  isMaster = false;
+  awaitingState = true;
+  updateAudioOutput();
+  const video = getVideoPlayer();
+  if (video) {
+    video.pause();
+    pkFade.reset(video);
+  }
+  playBGMusic(false);
+}
 let uiScale = null;
 let clockIntervalId = null;
 
@@ -72,8 +95,11 @@ const testAutoplayCapability = async () => {
 const handleConfirmation = () => {
   $('#permissions-modal').removeClass('is-active');
   autoplayConfirmed = true;
-  updateBackgroundMediaState(true);
-  loadNowPlaying();
+  if (socket.connected && awaitingState) socket.emit("register_splash");
+  else if (socket.connected) {
+    updateBackgroundMediaState(true);
+    if (currentVideoUrl && !nowPlaying.is_paused) pkFade.change(false);
+  }
 };
 
 const hideVideo = () => {
@@ -87,6 +113,7 @@ const endSong = async (reason = null, showScore = false) => {
     isScoreShown = true;
     await startScore(withBasePath("/static/"));
     isScoreShown = false;
+    scoreSounds.clear();
   }
   if (currentVideoUrl !== finishingUrl) return;
   pkFade.reset(getVideoPlayer());
@@ -125,24 +152,24 @@ const getNextBgMusicSong = () => {
 
 const playBGMusic = async (play) => {
   const audio = getBackgroundMusicPlayer();
-  if (play) {
-    if (PikaraokeConfig.disableBgMusic) return;
-    if (!autoplayConfirmed) return;
-    if (bg_playlist.length === 0) return;
-
-    if (!audio.getAttribute('src')) audio.setAttribute('src', getNextBgMusicSong());
-
-    if (isMediaPlaying(audio)) return;
-    audio.volume = 0;
-    if (audio.readyState <= 2) await audio.load();
-    await audio.play().catch(e => console.log("Autoplay blocked (music)"));
-    $(audio).animate({ volume: PikaraokeConfig.bgMusicVolume }, 2000);
-  } else {
-    if (audio) {
-      $(audio).animate({ volume: 0 }, 2000, () => audio.pause());
-    }
+  if (!audio) return;
+  if (!play || !isMaster || awaitingState || previewActive || !socket.connected ||
+      !shouldBackgroundMediaPlay() || PikaraokeConfig.disableBgMusic || !bg_playlist.length) {
+    $(audio).stop(true, false);
+    audio.muted = true;
+    audio.pause();
+    return;
   }
-}
+  if (!audio.getAttribute('src')) audio.src = getNextBgMusicSong();
+  audio.muted = false;
+  if (!audio.paused) return;
+  audio.volume = 0;
+  try {
+    await audio.play();
+    if (!audio.paused && !audio.muted)
+      $(audio).stop(true, false).animate({volume: PikaraokeConfig.bgMusicVolume}, 2000);
+  } catch { /* blocked or superseded by the song */ }
+};
 
 const playBGVideo = async (play) => {
   const bgVideo = getBackgroundVideoPlayer();
@@ -167,7 +194,7 @@ const playBGVideo = async (play) => {
 
 const shouldBackgroundMediaPlay = () => {
   return autoplayConfirmed &&
-    !nowPlaying.now_playing &&
+    !nowPlaying.now_playing_url && !nowPlaying.now_playing &&
     !nowPlaying.up_next;
 };
 
@@ -250,7 +277,12 @@ const renderSessionName = () => {
 };
 
 const handleNowPlayingUpdate = (np) => {
+  if (!getVideoPlayer() || !socket.connected) return;
+  const syncing = awaitingState;
+  awaitingState = false;
   nowPlaying = np;
+  if (!np.now_playing_url && currentVideoUrl) clearStream();
+  updateAudioOutput();
   getVideoPlayer()?.pkRefresh?.();
   if (np.session_name !== sessionName) {
     sessionName = np.session_name;
@@ -318,6 +350,7 @@ const handleNowPlayingUpdate = (np) => {
   if (np.now_playing_url && np.now_playing_url !== currentVideoUrl) {
     pkFade.reset(video);
     currentVideoUrl = np.now_playing_url;
+    updateAudioOutput();
     video.pkBegin?.(currentVideoUrl);
     const streamUrl = np.now_playing_url;
     $("#video-source").removeAttr("src");
@@ -352,21 +385,21 @@ const handleNowPlayingUpdate = (np) => {
 
     $("#video-container").show();
 
+    if (np.now_playing_position > 0) {
+      video.addEventListener("loadedmetadata", () => {
+        if (streamUrl === currentVideoUrl && !video.seeking)
+          video.currentTime = np.now_playing_position;
+      }, { once: true });
+    }
+    if (np.is_paused) return;
     video.play().catch(err => {
       console.error('Play failed:', err);
       // Retry once if it was an autoplay block
       setTimeout(() => {
-        if (currentVideoUrl === streamUrl && !nowPlaying.is_paused && !video.ended)
+        if (socket.connected && !awaitingState && currentVideoUrl === streamUrl && !nowPlaying.is_paused && !video.ended)
           video.play().catch(() => {});
       }, 1000);
     });
-
-    if (np.now_playing_position && isMediaPlaying(video)) {
-      if (Math.abs(video.currentTime - np.now_playing_position) > 2) {
-        console.log("Syncing to server position:", np.now_playing_position);
-        video.currentTime = np.now_playing_position;
-      }
-    }
 
     setTimeout(() => {
       // A seek can briefly lower readyState even though playback already started.
@@ -377,12 +410,12 @@ const handleNowPlayingUpdate = (np) => {
         endSong("failed to start");
       }
     }, playbackStartTimeout);
+  } else if (currentVideoUrl && !video.ended) {
+    if (syncing && video.readyState && Number.isFinite(np.now_playing_position) &&
+        Math.abs(video.currentTime - np.now_playing_position) > (np.is_paused ? 0.12 : 1.5))
+      video.currentTime = np.now_playing_position;
+    pkFade.change(!!np.is_paused);
   }
-}
-
-async function loadNowPlaying() {
-  const data = await $.get(withBasePath("/now_playing"));
-  handleNowPlayingUpdate(JSON.parse(data));
 }
 
 const setupOverlayMenus = () => {
@@ -485,12 +518,12 @@ const setupVideoPlayer = () => {
 const setupBackgroundMusicPlayer = () => {
   $.get(withBasePath("/bg_playlist"), function (data) {
     if (data) bg_playlist = data;
+    if (shouldBackgroundMediaPlay()) playBGMusic(true);
   });
   const bgMusic = getBackgroundMusicPlayer();
   bgMusic.addEventListener("ended", async () => {
     bgMusic.setAttribute('src', getNextBgMusicSong());
-    await bgMusic.load();
-    await bgMusic.play();
+    playBGMusic(true);
   });
 }
 
@@ -637,14 +670,36 @@ const pkFade = (() => {
   return {reset,setVolume,change};
 })();
 
+function clearStream() {
+  const video = getVideoPlayer();
+  currentVideoUrl = null;
+  if (!video) return;
+  video.muted = true;
+  video.pkBegin?.(null);
+  video.pause();
+  pkFade.reset(video);
+  if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
+  video.removeAttribute('src');
+  $("#video-source").removeAttr('src');
+  video.load();
+  hideVideo();
+}
+
 const setupSocketEvents = () => {
+  socket.on('pk_preview_active', active => {
+    previewActive = active;
+    updateAudioOutput();
+    if (autoplayConfirmed) updateBackgroundMediaState();
+  });
   socket.on('pk_seek', cmd => getVideoPlayer()?.pkSeekJump?.(cmd, cmd.url));
   socket.on('connect', () => {
     console.log('Socket connected');
     socket.emit("register_splash");
   });
   socket.on('splash_role', (role) => {
+    if (isMaster !== (role === "master")) awaitingState = true;
     isMaster = (role === "master");
+    updateAudioOutput();
     console.log("Splash role assigned:", role, isMaster ? "(Master active)" : "(Slave active - read-only)");
   });
   socket.on('connect_error', (error) => {
@@ -652,24 +707,13 @@ const setupSocketEvents = () => {
     flashNotification(PikaraokeConfig.translations.socketConnectionLost, "is-danger");
   });
   socket.on('disconnect', (reason) => {
+    silenceScreen();
     console.warn('Socket disconnected:', reason);
     flashNotification(PikaraokeConfig.translations.socketConnectionLost, "is-danger");
   });
   socket.on('pause', () => pkFade.change(true));
   socket.on('play', () => pkFade.change(false));
-  socket.on('skip', () => {
-    // Cancel pending work now, without sending a second end_song to the server.
-    const video = getVideoPlayer();
-    currentVideoUrl = null;
-    video.pkBegin?.(null);
-    video.pause();
-    pkFade.reset(video);
-    if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
-    video.removeAttribute('src');
-    $("#video-source").removeAttr('src');
-    video.load();
-    hideVideo();
-  });
+  socket.on('skip', clearStream);
   socket.on('volume', val => pkFade.setVolume(val));
   socket.on('restart', () => {
     const video = getVideoPlayer();
@@ -693,8 +737,8 @@ const setupSocketEvents = () => {
   socket.on("playback_position", (position) => {
     if (!isMaster) {
       const video = getVideoPlayer();
-      if (isMediaPlaying(video)) {
-        if (Math.abs(video.currentTime - position) > 2) {
+      if (currentVideoUrl && video?.readyState && !video.seeking && Number.isFinite(position)) {
+        if (Math.abs(video.currentTime - position) > (nowPlaying.is_paused ? 0.12 : 0.45)) {
           console.log("Slave drifting, syncing position to:", position);
           video.currentTime = position;
         }
@@ -704,18 +748,17 @@ const setupSocketEvents = () => {
 }
 
 const handleSocketRecovery = () => {
-  // A socket may disconnect if the tab is backgrounded for a while
-  // Reconnect and configure event listeners when tab becomes visible again
-  document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === 'visible') {
-      autoplayConfirmed && loadNowPlaying();
-      if (!socket.connected) {
-        socket = io({ path: window.pikaraokeConfig.socketioPath });
-        setupSocketEvents();
-      }
-    }
+  // Keep one socket and one set of handlers across reconnects and BFCache restores.
+  const recover = () => {
+    if (!socket.connected) socket.connect();
+    else if (autoplayConfirmed) socket.emit("register_splash");
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) recover();
   });
-}
+  window.addEventListener("pagehide", () => { silenceScreen(); socket.disconnect(); });
+  window.addEventListener("pageshow", e => { if (e.persisted) recover(); });
+};
 
 const setupUIScaling = () => {
   const urlParams = new URLSearchParams(window.location.search);

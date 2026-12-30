@@ -4,10 +4,10 @@ import logging
 
 from flask import request
 
-from pikaraoke.lib.current_app import get_karaoke_instance
+from pikaraoke.lib.current_app import get_karaoke_instance, is_admin
 
 # Track connected splash screen clients and the elected master
-splash_connections = set()
+splash_connections = {}  # insertion order determines failover
 master_splash_id = None
 
 
@@ -18,6 +18,34 @@ def setup_socket_events(socketio):
         socketio: The SocketIO instance.
     """
 
+    preview_owner = None
+
+    def release_preview(sid):
+        nonlocal preview_owner
+        if preview_owner == sid:
+            preview_owner = None
+            socketio.emit("pk_preview_active", False)
+
+    @socketio.on("pk_preview")
+    def preview(active):
+        """Allow one editor or game to use audio while karaoke is paused or idle."""
+        nonlocal preview_owner
+        sid = request.sid
+        if active is False:
+            release_preview(sid)
+            return True
+        if active is not True or not is_admin():
+            return False
+        pc = get_karaoke_instance().playback_controller
+        if pc.now_playing_url and not pc.is_paused:
+            return False
+        previous = preview_owner
+        preview_owner = sid
+        if previous and previous != sid:
+            socketio.emit("pk_yield", room=previous)
+        socketio.emit("pk_preview_active", True)
+        return True
+
     @socketio.on("end_song")
     def end_song(reason: str) -> None:
         """Handle end_song WebSocket event from client.
@@ -26,14 +54,15 @@ def setup_socket_events(socketio):
             reason: Reason for ending the song (e.g., 'complete', 'error').
         """
         k = get_karaoke_instance()
-        if k.playback_controller.now_playing_url:
+        if request.sid == master_splash_id and k.playback_controller.now_playing_url:
             k.playback_controller.end_song(reason)
 
     @socketio.on("start_song")
     def start_song() -> None:
         """Handle start_song WebSocket event when playback begins."""
         k = get_karaoke_instance()
-        k.playback_controller.start_song()
+        if request.sid == master_splash_id:
+            k.playback_controller.start_song()
 
     @socketio.on("clear_notification")
     def clear_notification() -> None:
@@ -46,16 +75,14 @@ def setup_socket_events(socketio):
         """Handle splash screen registration and assign master/slave roles."""
         global master_splash_id
         sid = request.sid
-        splash_connections.add(sid)
-        logging.info(f"Splash screen registered: {sid}")
-
+        splash_connections[sid] = None
         if master_splash_id is None:
             master_splash_id = sid
-            socketio.emit("splash_role", "master", room=sid)
-            logging.info(f"Master splash screens assigned: {sid}")
-        else:
-            socketio.emit("splash_role", "slave", room=sid)
-            logging.info(f"Slave splash screens assigned: {sid}")
+        role = "master" if sid == master_splash_id else "slave"
+        logging.info("Splash registered: %s (%s)", sid, role)
+        socketio.emit("pk_preview_active", preview_owner is not None, room=sid)
+        socketio.emit("splash_role", role, room=sid)
+        socketio.emit("now_playing", get_karaoke_instance().get_now_playing(), room=sid)
 
     @socketio.on("playback_position")
     def handle_playback_position(position: float) -> None:
@@ -77,8 +104,9 @@ def setup_socket_events(socketio):
         """Handle Socket.IO client disconnection and manage splash role handover."""
         global master_splash_id
         sid = request.sid
+        release_preview(sid)
         if sid in splash_connections:
-            splash_connections.remove(sid)
+            del splash_connections[sid]
             logging.info(f"Splash screen disconnected: {sid}")
             if sid == master_splash_id:
                 master_splash_id = None
@@ -88,6 +116,7 @@ def setup_socket_events(socketio):
                     new_master = next(iter(splash_connections))
                     master_splash_id = new_master
                     socketio.emit("splash_role", "master", room=new_master)
+                    socketio.emit("now_playing", get_karaoke_instance().get_now_playing(), room=new_master)
                     logging.info(f"New master splash elected: {new_master}")
 
     @socketio.on("request_mic_devices")

@@ -29,9 +29,9 @@ async function showFinalScoreWithAudio(
   scoreTextElement.text(String(scoreValue).padStart(2, "0"));
   scoreReviewElement.text(scoreData.review);
   launchFireworkShow(scoreValue);
-  applauseElement.play();
   return new Promise((resolve) => {
-    applauseElement.onended = resolve;
+    applauseElement.onended = applauseElement.onerror = resolve;
+    applauseElement.play().catch(resolve);
   });
 }
 
@@ -77,9 +77,12 @@ async function startScore(staticPath) {
   // Mobile Safari only allows audio.play() within a brief window after user events
   const applause = new Audio(staticPath + "sounds/" + scoreData.applause);
 
+  scoreSounds.add(drums);
+  scoreSounds.add(applause);
+  updateAudioOutput();
   scoreElement.show();
   drums.volume = 0.3;
-  drums.play();
+  drums.play().catch(() => {});
   const drumDuration = 4100;
 
   await rotateScore(scoreTextElement, drumDuration);

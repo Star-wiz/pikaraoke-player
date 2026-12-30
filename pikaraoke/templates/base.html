@@ -92,7 +92,7 @@
     }
 
     function connectSocket() {
-      window.socket = io({ path: window.pikaraokeConfig.socketioPath });
+      window.socket ??= io({ path: window.pikaraokeConfig.socketioPath });
       window.socket.on('connect', function() {
           console.log('Socket connected');
       });
@@ -336,8 +336,8 @@
     });
   </script>
   <script src="{{ url_for('static', filename='js/player-controls.js', v='2.1') }}"></script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='games.css', v='2.5') }}">
-  <script src="{{ url_for('static', filename='js/episode.js', v='2.5') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='games.css', v='2.6') }}">
+  <script src="{{ url_for('static', filename='js/episode.js', v='2.6') }}"></script>
   {% block scripts %}
   {% endblock %}
 </head>

@@ -9,6 +9,44 @@
       415:'Для игры нужна песня с видео из библиотеки.'})[r.status]||'Проверьте границы эпизода и соединение.');
     return r.status===204?null:r.json();
   }
+  // Both the gallery and editor use the same server as the karaoke screens.
+  // Keep media silent until the previous player has been told to yield.
+  window.pkPreviewAudio=(media,notify)=>{
+    media.muted=true;
+    let owner=null, serial=0;
+    function release(){
+      const client=owner;
+      owner=null; serial++;
+      media.muted=true;
+      if(!client)return;
+      client.off('pk_yield',stop);
+      client.off('disconnect',stop);
+      client.off('now_playing',changed);
+      if(client.connected)client.emit('pk_preview',false);
+    }
+    function stop(){media.pause();release()}
+    function changed(np){if(np.now_playing_url&&!np.is_paused)stop()}
+    function claim(){
+      if(media.paused||owner)return;
+      if(document.hidden||!window.socket?.connected){stop();return}
+      const id=++serial;
+      owner=window.socket;
+      owner.on('pk_yield',stop);
+      owner.on('disconnect',stop);
+      owner.on('now_playing',changed);
+      owner.timeout(3000).emit('pk_preview',true,(err,ok)=>{
+        if(id!==serial)return;
+        if(err||!ok){
+          stop();notify('Проверьте соединение и поставьте основную песню на паузу.');
+        }else if(media.paused||document.hidden)stop();
+        else media.muted=false;
+      });
+    }
+    media.addEventListener('play',claim);
+    media.addEventListener('pause',()=>{if(media.paused)release()});
+    media.addEventListener('emptied',()=>{if(media.paused)release()});
+    return stop;
+  };
   function button(root,state,video,notify){
     const add=document.createElement('button');
     add.type='button';add.className='pk-add';add.textContent='＋ Добавить в игру';
@@ -81,6 +119,7 @@
         el.title=el.getAttribute('aria-label')+' · Колесо мыши ±0,1 с';
       });
       const timeout=setTimeout(()=>finish('Не удалось открыть видео.'),15000);
+      const stopAudio=window.pkPreviewAudio(v,text=>tip(text));
       const monitor=setInterval(()=>{
         if(state()?.now_playing_url!==url&&!busy)finish('Песня сменилась. Эпизод не добавлен.');
       },500);
@@ -90,7 +129,7 @@
         window.removeEventListener('keydown',key,true);
         document.removeEventListener('visibilitychange',background);
         observer.disconnect();v.onerror=v.onseeked=v.onloadedmetadata=null;
-        v.pause();v.removeAttribute('src');v.load();ui.remove();
+        stopAudio();v.removeAttribute('src');v.load();ui.remove();
         if(error)reject(Error(error));else resolve();
       }
       function fit(){
@@ -207,6 +246,7 @@
         }catch(e){if(e.name!=='AbortError')tip('Не удалось запустить видео со звуком.')}
       }
       function background(){if(document.hidden)pause()}
+      v.onpause=()=>{if(!done&&v.paused)$('Play').textContent='▶ Пуск'}
       document.addEventListener('visibilitychange',background);
       v.onended=()=>{pause();t=total;paint()};
       v.ontimeupdate=()=>{if(!v.paused&&!v.seeking&&v.currentTime>=stopAt)seek(stopAt)};

@@ -217,8 +217,7 @@ function handleNowPlaying(np) {
 				console.log(window.socket);
 				if (!window.socket.connected) {
 					console.log("Reconnecting socket...");
-					window.socket = io({ path: window.pikaraokeConfig.socketioPath });
-					window.socket.on("now_playing", (np) => handleNowPlaying(np));
+					window.socket.connect();
 				}
 			}
 		});

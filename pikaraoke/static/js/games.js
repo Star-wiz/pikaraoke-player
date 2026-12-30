@@ -17,6 +17,7 @@
   const src=item=>root+'/video/'+item.track;
   const v=$('Video'),picture=$('Picture'),player=$('Player');
   const message=text=>$('Notice').textContent=text;
+  const stopAudio=window.pkPreviewAudio(v,message);
   const stamp=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
   const textRange=item=>stamp(item.start)+' – '+stamp(item.end);
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -266,7 +267,7 @@
   function stop(){
     clearTimeout(timer);cancelAnimationFrame(raf);
     if(run){
-      run.finished=true;v.onerror=null;release(v);v.remove();
+      run.finished=true;v.onerror=null;stopAudio();release(v);v.remove();
       picture.replaceChildren();picture.style.visibility='hidden';
     }
     $('Answer').hidden=true;

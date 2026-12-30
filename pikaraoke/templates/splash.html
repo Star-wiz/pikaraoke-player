@@ -27,7 +27,7 @@
     scorePhrasesUrl: "{{ url_for('splash.get_score_phrases') }}",
   };
 </script>
-<script src="{{ url_for('static', filename='js/splash.js', pkseek='2.5') }}"></script>
+<script src="{{ url_for('static', filename='js/splash.js', pkseek='2.6') }}"></script>
 {% endblock %} {% block body %}
 <div id="top-container" class="overlay">
 <i class="icon icon-mic-1 is-invisible" style="position: absolute" title="Current singer"></i>
@@ -106,7 +106,7 @@
 </div>
 
 <div id="video-container" class="video-container">
-  <video id="video" poster="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" disableRemotePlayback playsinline webkit-playsinline style="width: 100%; height: 100%; object-fit: contain;">
+  <video muted id="video" poster="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" disableRemotePlayback playsinline webkit-playsinline style="width: 100%; height: 100%; object-fit: contain;">
     <source id="video-source" src="" />
   </video>
 </div>
@@ -193,7 +193,7 @@
   </div>
 </div>
 
-<audio id="background-music">
+<audio muted id="background-music">
   <source src="" type="audio/mpeg">
 </audio>
 
@@ -207,7 +207,7 @@
 <script src="{{  url_for('static', filename='hls-1.6.15.min.js') }}"></script>
 <script src="{{  url_for('static', filename='screensaver.js') }}"></script>
 <script src="{{  url_for('static', filename='fireworks.js') }}"></script>
-<script src="{{  url_for('static', filename='score.js') }}"></script>
+<script src="{{  url_for('static', filename='score.js', v='2.6') }}"></script>
 
 <style>
   html {
