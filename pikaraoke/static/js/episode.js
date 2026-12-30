@@ -171,7 +171,7 @@
           m.needle.hidden=t<a||t>b;
           m.needle.style.left=cursor;
           const on=t>=m.from&&t<m.to;
-          m.el.classList.toggle('activeTime',on);
+          m.el.hidden=!on;
           m.row.classList.toggle('covering',on);
         }
       }
@@ -423,7 +423,7 @@
       }
       function handleAt(e){
         const m=active();
-        if(!m)return null;
+        if(!m||m.el.hidden)return null;
         const [x,y]=point(e),[l,u,w,h]=m.box;
         const mx=7/shot.clientWidth,my=7/shot.clientHeight;
         if(x<l-mx||x>l+w+mx||y<u-my||y>u+h+my)return null;

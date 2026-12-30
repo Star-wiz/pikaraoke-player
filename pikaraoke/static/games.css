@@ -121,8 +121,7 @@ body:has(#epPlayer:not([hidden])),body:has(#pkCapture){overflow:hidden}
 #pkCapture .epTrack .epTag{border:1px solid var(--color);color:var(--color);background:transparent;padding:0;font:700 13px system-ui;border-radius:7px;width:28px;height:26px;touch-action:pan-y}
 #pkCapture .epTrack.chosen .epTag{background:var(--color);color:#0c1822}
 /* Editor guides never obscure the lyrics, including while dragging or playing. */
-#epMarks div{position:absolute;border-radius:5px;outline:2px dashed var(--color);outline-offset:-1px;opacity:.65;filter:drop-shadow(0 1px 1px #000)}
-#epMarks div.activeTime,#epMarks div.chosen{opacity:1}
+#epMarks div{position:absolute;border-radius:5px;outline:2px dashed var(--color);outline-offset:-1px;filter:drop-shadow(0 1px 1px #000)}
 #epMarks div.chosen{outline-width:3px}
 .epCover{outline:3px solid var(--block-color);outline-offset:-2px;box-shadow:0 1px 5px #0009;display:grid;place-items:center;container-type:size}
 .epCover::after{content:attr(data-num);color:var(--block-color);font:800 clamp(12px,min(62cqh,60cqw),34px)/1 system-ui,sans-serif;font-variant-numeric:tabular-nums}
