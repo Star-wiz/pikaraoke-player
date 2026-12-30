@@ -231,7 +231,8 @@
       const m={el,rect,follow,windowTimes};
       el.tabIndex=0;el.role='button';el.title='Открыть блок '+num;
       el.onclick=()=>{
-        if(run!==s||el.hidden)return;
+        const deadline=m.windowTimes?.[2]??s.item.removeAt??s.end;
+        if(run!==s||s.finished||s.drag||el.hidden||v.currentTime>=deadline)return;
         m.peek=v.currentTime;
         shatter(m);
       };
@@ -276,10 +277,22 @@
     }
     setTimeout(()=>cloud.remove(),455);
   }
+  // Retire the interactive block immediately. Only its inert silhouette fades.
+  function expire({el}){
+    if(el.hidden)return;
+    const ghost=el.cloneNode(false);
+    el.hidden=true;
+    ghost.classList.add('epExpired');
+    ghost.inert=true;
+    ghost.removeAttribute('title');
+    ghost.setAttribute('aria-hidden','true');
+    picture.append(ghost);
+    ghost.onanimationend=()=>ghost.remove();
+    setTimeout(()=>ghost.remove(),600);
+  }
   function reveal(s){
     if(run!==s||!s.finished)return;
     $('Status').textContent='';$('Answer').hidden=false;
-    s.masks.forEach(shatter);
   }
   const slider=$('Progress');
   function clock(t){
@@ -302,7 +315,7 @@
       if(t<from){m.el.hidden=true;continue}
       if(to<s.end&&t>=to){
         if(seeking)m.el.hidden=true;
-        else shatter(m);
+        else expire(m);
         continue;
       }
       if(m.windowTimes||!m.follow){m.el.hidden=false;continue}
@@ -312,7 +325,7 @@
       const box=m.follow(early);
       if(box)position(m.el,box);
       else if(early)m.el.hidden=true;
-      else{shatter(m);m.lost=true}
+      else{expire(m);m.lost=true}
     }
   }
   function tick(s){
@@ -321,6 +334,7 @@
     render(s,t);
     if(t>=s.end-.005||v.ended){
       s.finished=true;v.volume=0;v.pause();
+      s.masks.forEach(expire);
       slider.value=slider.max;
       $('Pause').textContent='↻ Сначала';
       $('Status').textContent='Сейчас откроется ответ…';
@@ -330,7 +344,7 @@
   }
   function scrub(s){
     clearTimeout(timer);cancelAnimationFrame(raf);
-    picture.querySelectorAll('.epBurst').forEach(el=>el.remove());
+    picture.querySelectorAll('.epBurst,.epExpired').forEach(el=>el.remove());
     $('Status').textContent='';$('Answer').hidden=true;
     s.finished=false;
     const target=s.item.start+Number(slider.value);

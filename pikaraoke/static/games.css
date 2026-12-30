@@ -153,3 +153,6 @@ body:has(#epPlayer:not([hidden])),body:has(#pkCapture){overflow:hidden}
 .pkMarkers{position:absolute;inset:0 8px auto;height:9px;overflow:hidden;border-radius:3px}
 .pkMarkers:empty{display:none}
 .pkMarkers>div{position:absolute;min-width:3px;border-radius:2px}
+
+.epCover.epExpired{pointer-events:none;filter:grayscale(1);animation:epExpire .5s ease-in-out forwards}
+@keyframes epExpire{from{opacity:1}to{opacity:0}}
