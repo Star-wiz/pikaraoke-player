@@ -463,6 +463,9 @@
           {# MSG: Navigation link for the page used to get new songs into the library. #}
           <span>{% trans %}Add New{% endtrans %}</span>
         </a>
+        {% if is_admin() %}
+        <a id="games" class="navbar-item no-spa" href="{{ base_path }}/games" title="Угадай слово" aria-label="Игры"><b style="color:#12b79e">◆</b>&nbsp;Игры</a>
+        {% endif %}
         <a role="button" class="navbar-burger" aria-label="menu" aria-expanded="false">
           <span aria-hidden="true"></span>
           <span aria-hidden="true"></span>

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block scripts %}
+<link rel="stylesheet" href="{{ url_for('static',filename='games.css') }}">
+<script defer src="{{ url_for('static',filename='js/games.js') }}"></script>
+{% endblock %}
+{% block content %}
+<div id="wg" data-root="{{ url_for('games.games') }}">
+  <div class="row">
+    <select id="library" aria-label="Сохранённые игры"><option value="">Новая игра</option></select>
+    <button id="newGame">＋ Новая</button><button id="removeGame" disabled>Удалить игру</button>
+  </div>
+  <div class="row">
+    <input id="gameName" maxlength="80" placeholder="Название игры" aria-label="Название игры">
+    <button id="saveGame">Сохранить игру</button><button id="run" class="mint">▶ Играть</button>
+  </div>
+  <div id="levels" class="row"></div>
+  <div id="editor">
+    <label>Видео из библиотеки</label>
+    <div class="row">
+      <input id="filter" placeholder="Поиск песни" aria-label="Поиск песни">
+      <select id="track" aria-label="Песня">
+        <option value="">Выберите видео</option>
+        {% for key,name in tracks %}<option value="{{key}}">{{name}}</option>{% endfor %}
+      </select>
+    </div>
+    {% if not tracks %}<p>В библиотеке пока нет видео. Добавьте караоке в формате MP4 с текстом в кадре и обновите страницу.</p>{% endif %}
+    <div id="stage">
+      <div id="frame">
+        <video playsinline id="clip" preload="metadata" disablepictureinpicture></video>
+        <div id="mask" hidden></div>
+      </div>
+      <div id="hint">Выберите видео и обведите слово мышью или пальцем</div>
+      <div id="hud" hidden>
+        <div class="row"><strong id="counter"></strong><button id="pauseGame">Ⅱ Пауза</button><button id="full">На весь экран</button><button id="exitGame">Закрыть ×</button></div>
+        <div id="answer" hidden>Ответ<canvas id="crop"></canvas>
+          <div class="row"><button class="mint" id="yes">✓ Угадал</button><button id="no">Не угадал</button><button id="again">Повторить</button></div>
+        </div>
+        <div id="result" hidden></div>
+      </div>
+    </div>
+    <div class="row">
+      <button id="playClip">▶</button><button id="backFrame">−0,1</button>
+      <input type="range" id="position" aria-label="Позиция" min="0" max="1" step="0.01" value="0">
+      <button id="forwardFrame">+0,1</button><output id="clock">0:00.0</output>
+    </div>
+    <div class="tip">Остановите видео на слове и обведите его. Кнопка ↓ переносит текущее время в поле. Время указано в секундах. «Конец слова» — момент, когда певец должен закончить слово. Затем начинается задержка до ответа.</div>
+    <div class="times">
+      {% for key,label in [('start','Начало отрывка'),('hide','Скрыть слово'),('until','Конец слова'),('end','Конец отрывка')] %}
+      <label>{{label}}<span><input type="number" min="0" step="0.01" id="{{key}}" value="0"><button data-set="{{key}}" title="Взять время с видео">↓</button></span></label>
+      {% endfor %}
+    </div>
+    <div class="row">
+      <label>Задержка, с <input type="number" id="delay" min="0" max="10" step="0.1" value="2"></label>
+      <select id="style" aria-label="Способ скрытия"><option value="blur">Сильное размытие</option><option value="block">Непрозрачный блок</option></select>
+      <label><input id="follow" type="checkbox"> Следить за словом</label>
+    </div>
+    <div class="row">
+      <label>Убрать маску, с <input type="number" id="removeAt" min="0" step="0.01" placeholder="Авто"></label>
+      <button data-set="removeAt" title="Взять время с видео">↓</button>
+      <button id="autoRemove">Авто</button>
+    </div>
+    <div class="tip">Если строка сменится раньше ответа, укажите время её исчезновения. В режиме «Авто» маска останется до показа ответа или до потери слова при слежении.</div>
+    <div class="tip">Слежение экспериментальное. Обведите слово на первом кадре скрытия. Если надпись исчезнет, маска снимется. Для неподвижных строк точнее задать время вручную.</div>
+    <div class="row"><button class="mint" id="apply">＋ Добавить уровень</button><button id="preview">▶ Проверить</button><button id="resetBox">Снять выделение</button><button id="deleteLevel" hidden>Удалить уровень</button></div>
+  </div>
+  <div role="status" id="message"></div>
+</div>
+{% endblock %}

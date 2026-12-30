@@ -1,0 +1,40 @@
+#wg{--mint:#58e2c1;--panel:#152333;background:#0e1725;color:#eff7ff;border-radius:16px;padding:clamp(10px,2vw,22px);font:15px/1.45 system-ui,sans-serif}
+#wg [hidden]{display:none!important}
+#wg .row,#wg .times label span{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}
+#wg :is(button,input,select){font:inherit;accent-color:var(--mint);background:var(--panel);color:inherit;border:1px solid #40526a;padding:8px 11px;border-radius:9px;min-width:0;max-width:100%}
+#wg button{font-weight:600;cursor:pointer}
+#wg button:hover,#wg :focus-visible,#wg button.chosen{border-color:var(--mint);color:var(--mint)}
+#wg button.mint{color:#06251f;background:var(--mint)}
+#wg button:disabled{opacity:.45;cursor:default}
+#wg select,#wg #gameName,#wg #position,#wg #counter{flex:1 1 120px}
+#wg #filter{width:150px}
+#wg #levels{border-block:1px solid #314358;padding:12px 0;margin:16px 0}
+#wg label,#wg .tip{font-size:14px;color:#bbcde1}
+#wg .times{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));margin-top:15px}
+#wg .times label span{flex-wrap:nowrap;margin:4px 0}
+#wg .times input{width:100%;color:white}
+#wg #delay{width:70px}
+#wg #message{color:var(--mint);font-weight:600}
+#wg #stage{position:relative;display:grid;place-items:center;background:#050911;border-radius:10px;overflow:hidden;aspect-ratio:16/9}
+#wg #frame{position:relative;width:100%;height:100%;cursor:crosshair;touch-action:none;user-select:none}
+#wg #clip{width:100%;height:100%;display:block;object-fit:fill}
+#wg #mask{position:absolute;background:#58e2c133;outline:2px solid var(--mint);pointer-events:none}
+#wg #hint{position:absolute;pointer-events:none;text-align:center;padding:16px;color:#a9bcd3}
+#wg #stage.playing{position:fixed;inset:0;width:100%;height:100%;aspect-ratio:auto;z-index:10000;border-radius:0;background:#000}
+#wg .playing #frame{cursor:default}
+#wg .playing #mask{outline:none;background:#111827;border-radius:5px}
+#wg .playing #mask.blur{background:#14203866;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+#wg #hud{position:absolute;inset:0;pointer-events:none;padding:10px}
+#wg #hud>.row{margin:0;background:linear-gradient(#0009,transparent);text-shadow:0 1px 4px black}
+#wg #hud button,#wg #answer,#wg #result{pointer-events:auto}
+#wg #answer,#wg #result{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:96%;text-align:center;background:#101b2df7;border:1px solid #58e2c16b;padding:18px;border-radius:16px;box-shadow:0 16px 60px #0009;font-size:20px}
+#wg #answer{animation:wg-in .35s ease-out}
+#wg #crop{display:block;margin:10px auto;max-width:75vw;max-height:32vh;min-width:120px;width:auto;height:auto}
+#wg #answer button{font-size:16px}
+@keyframes wg-in{from{opacity:0}to{opacity:1}}
+@media(max-width:560px){#wg #filter{width:100%}#wg #position{order:-1;flex-basis:100%}#wg #hud button{font-size:12px;padding:6px}#wg .times{grid-template-columns:1fr 1fr}#wg #counter{flex-basis:100%}}
+#wg #removeAt{width:100px}
+#wg #mask.standby{background:#142038}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  #wg .playing #mask.blur{background:#111827}
+}
