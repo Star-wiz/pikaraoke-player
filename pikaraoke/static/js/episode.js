@@ -54,15 +54,11 @@
           </div>
           <div id="epWord">
             <div class="epLabels">
-              <select id="epSelect" aria-label="Выбрать рамку"><option>Нет рамок</option></select>
-              <span id="epWindow">Обведите слово</span>
+              <span id="epLabel"></span>
+              <span id="epWindow"></span>
               <button id="epUndo" title="Удалить выбранную рамку" disabled>Удалить</button>
             </div>
-            <div class="epRail" id="epBand">
-              <i id="epSpan" title="Перетащите интервал"></i><em></em>
-              <button id="epIn" class="epKnob left" role="slider" aria-label="Скрыть слово с"></button>
-              <button id="epOut" class="epKnob right" role="slider" aria-label="Скрывать слово до"></button>
-            </div>
+            <div id="epTracks" aria-label="Время скрытия слов"></div>
           </div>
           <div class="epActions">
             <button id="epPlay" disabled title="С текущей позиции · Пробел">▶ Пуск</button>
@@ -77,6 +73,10 @@
       const tip=text=>$('Tip').textContent=text;
       let total=0,a=0,b=0,t=0,selected=-1,drag=null,busy=false,done=false,raf=0,stopAt=0;
       const active=()=>regions[selected];
+      const palette=['#ffbd62','#64ceff','#ff82ae','#98ed85','#c59aff','#ff8968','#65ebda','#efed70',
+                     '#959dff','#f093ff','#56e7a0','#ff9e3e','#99d8c5','#bddfff','#d8ae85','#f6b6ce'];
+      const nextColor=()=>palette.find(c=>!regions.some(m=>m.color===c));
+      let sliding=false;
       ui.querySelectorAll('[role=slider]').forEach(el=>{
         el.title=el.getAttribute('aria-label')+' · Колесо мыши ±0,1 с';
       });
@@ -103,7 +103,7 @@
         ['left','top','width','height'].forEach((k,i)=>el.style[k]=100*rect[i]+'%');
       }
       function knob(id,value,origin,length){
-        const el=$(id);
+        const el=typeof id==='string'?$(id):id;
         el.style.left=(value-origin)*100/length+'%';
         el.setAttribute('aria-valuemin',origin);el.setAttribute('aria-valuemax',fix(origin+length));
         el.setAttribute('aria-valuenow',fix(value));el.setAttribute('aria-valuetext',time(value));
@@ -112,10 +112,16 @@
         if(!total)return;
         $('Clock').textContent=time(t)+' / '+time(total);
         knob('Cursor',t,0,total);
-        const needle=$('Band').querySelector('em');
-        needle.hidden=t<a||t>b;
-        needle.style.left=clamp((t-a)/(b-a),0,1)*100+'%';
-        for(const m of regions)m.el.hidden=t<m.from||t>=m.to;
+        const cursor=clamp((t-a)/(b-a),0,1)*100+'%';
+        for(const m of regions){
+          m.needle.hidden=t<a||t>b;
+          m.needle.style.left=cursor;
+          const on=t>=m.from&&t<m.to;
+          m.el.hidden=!on&&!v.paused;
+          m.el.classList.toggle('outlineOnly',!on);
+          m.row.classList.toggle('covering',on);
+        }
+        shot.classList.toggle('previewing',!v.paused);
       }
       function layout(){
         const m=active(),len=b-a;
@@ -124,30 +130,57 @@
         const span=(el,x,y)=>{el.style.left=x*100+'%';el.style.width=(y-x)*100+'%'};
         span($('Range').querySelector('i'),a/total,b/total);
         $('Word').classList.toggle('empty',!m);
-        $('Save').disabled=$('Undo').disabled=$('Select').disabled=!m||busy;
+        $('Save').disabled=$('Undo').disabled=!m||busy;
         $('Stripe').hidden=!m;
         if(m){
+          $('Word').style.setProperty('--selected',m.color);
+          $('Stripe').style.background=m.color;
+          $('Label').textContent='Рамка '+m.num;
           $('Window').textContent=time(m.from)+' – '+time(m.to)+' · '+fix(m.to-m.from).toFixed(1)+' с';
           span($('Stripe'),m.from/total,m.to/total);
-          span($('Span'),(m.from-a)/len,(m.to-a)/len);
-          knob('In',m.from,a,len);knob('Out',m.to,a,len);
-        }else $('Window').textContent='Обведите слово на кадре';
+        }
+        for(const r of regions){
+          span(r.bar,(r.from-a)/len,(r.to-a)/len);
+          knob(r.left,r.from,a,len);knob(r.right,r.to,a,len);
+          r.bar.title='Рамка '+r.num+' · '+time(r.from)+' – '+time(r.to);
+          r.row.classList.toggle('chosen',r===m);
+          r.el.classList.toggle('chosen',r===m);
+          r.tag.setAttribute('aria-pressed',String(r===m));
+        }
         paint();
       }
       function select(index){
         selected=index;
-        const list=$('Select');list.replaceChildren();
-        if(!regions.length)list.add(new Option('Нет рамок',''));
-        regions.forEach((m,i)=>{
-          m.el.classList.toggle('chosen',i===index);
-          list.add(new Option('Рамка '+(i+1),String(i)));
-        });
-        list.selectedIndex=Math.max(0,index);
-        tip(active()?'За края меняйте время, за середину двигайте интервал':'Обведите слово на видео');
+        tip(active()?'Тяните края или всю полосу. Alt — без привязки':'Обведите слово на видео');
         layout();
       }
+      function addTrack(m){
+        const row=document.createElement('div');
+        row.className='epTrack';
+        row.innerHTML=`
+          <button class="epTag" aria-label="Рамка ${m.num}">${m.num}</button>
+          <div class="epRail"><i data-part="Span"></i><em></em><span class="epGuide" hidden></span>
+            <button class="epKnob left" data-part="In" role="slider" aria-label="Начало рамки ${m.num}"></button>
+            <button class="epKnob right" data-part="Out" role="slider" aria-label="Конец рамки ${m.num}"></button>
+          </div>`;
+        const rail=row.querySelector('.epRail');
+        Object.assign(m,{row,bar:rail.querySelector('i'),needle:rail.querySelector('em'),
+          left:rail.querySelector('.left'),right:rail.querySelector('.right'),
+          guide:rail.querySelector('.epGuide'),tag:row.querySelector('.epTag')});
+        row.style.setProperty('--color',m.color);
+        m.el.style.setProperty('--color',m.color);
+        m.el.dataset.num=m.num;
+        m.tag.onclick=()=>{if(!sliding&&!busy){select(regions.indexOf(m));seek(m.sample)}};
+        for(const btn of [m.left,m.right]){
+          btn.title=btn.getAttribute('aria-label')+' · Колесо мыши ±0,1 с';
+          btn.onfocus=()=>{if(!sliding)select(regions.indexOf(m))};
+        }
+        $('Tracks').append(row);bindRail(rail,m);
+        select(regions.length-1);
+        $('Tracks').scrollTop=$('Tracks').scrollHeight;
+      }
       function pause(){
-        cancelAnimationFrame(raf);v.pause();$('Play').textContent='▶ Пуск';
+        cancelAnimationFrame(raf);v.pause();$('Play').textContent='▶ Пуск';paint();
       }
       function seek(pos){
         pause();t=clamp(pos,0,total);
@@ -213,21 +246,52 @@
         }
         trim();seek(pos);layout();
       }
-      function bindRail(id){
-        const rail=$(id),inner=id==='Band';
+      // Positions use the shared episode scale. Snap only while actually dragging.
+      function guide(value){
+        for(const m of regions){
+          m.guide.hidden=value==null;
+          if(value!=null)m.guide.style.left=(value-a)*100/(b-a)+'%';
+        }
+      }
+      function snap(pos,slide,m,disabled){
+        const part=slide.id;
+        if(disabled||!m||!['In','Out','Span'].includes(part)){guide(null);return pos}
+        let distance=Math.min(.45,Math.max(.05,slide.scale*10)),target=null,result=pos;
+        const min=part==='Out'?fix(m.from+.1):a;
+        const max=part==='In'?fix(m.to-.1):part==='Span'?fix(b-slide.width):b;
+        for(const other of regions){
+          if(other===m)continue;
+          for(const edge of [other.from,other.to]){
+            for(const offset of part==='Span'?[0,slide.width]:[0]){
+              const candidate=fix(edge-offset),delta=Math.abs(candidate-pos);
+              if(candidate>=min&&candidate<=max&&delta<=distance){
+                distance=delta;result=candidate;target=edge;
+              }
+            }
+          }
+        }
+        guide(target);
+        return result;
+      }
+      function bindRail(rail,region=null){
+        const inner=!!region;
         let slide=null;
         function move(e){
           if(!slide||e.pointerId!==slide.pointer)return;
-          const pos=slide.origin+(e.clientX-slide.x)*slide.scale;
-          adjust(slide.id,pos,slide);
+          const dx=e.clientX-slide.x;
+          if(!slide.moved&&Math.abs(dx)<2)return;
+          slide.moved=true;
+          const pos=slide.origin+dx*slide.scale;
+          adjust(slide.id,snap(pos,slide,region,e.altKey),slide);
         }
         rail.onpointerdown=e=>{
-          const m=active();
-          if(busy||!e.isPrimary||e.button!==0||!total||(inner&&!m))return;
+          if(busy||sliding||!e.isPrimary||e.button!==0||!total)return;
           e.preventDefault();
+          if(inner)select(regions.indexOf(region));
+          const m=active();
           const r=rail.getBoundingClientRect(),scale=(inner?b-a:total)/r.width;
-          const handle=e.target.closest('button,#epSpan');
-          const part=handle?handle.id.slice(2):'Cursor';
+          const handle=e.target.closest('button,[data-part]');
+          const part=handle?(handle.dataset.part||handle.id.slice(2)):'Cursor';
           const value={Start:a,End:b,In:m?.from,Out:m?.to,Span:m?.from,Cursor:t};
           const origin=handle?value[part]:(inner?a:0)+(e.clientX-r.left)*scale;
           const original=['Start','End','In','Out'].includes(part)
@@ -235,19 +299,25 @@
           slide={id:part,x:e.clientX,scale,origin,pointer:e.pointerId,original,
                  resume:part==='Cursor'&&!v.paused,
                  width:m?fix(m.to-m.from):0,offset:m?m.sample-m.from:0};
-          rail.setPointerCapture(e.pointerId);pause();move(e);
+          sliding=true;rail.setPointerCapture(e.pointerId);pause();
+          if(part==='Span')seek(m.sample);
+          else if(part==='Cursor')seek(fix(origin));
+          else seek(part==='Out'?origin-.04:origin);
         };
         rail.onpointermove=move;
-        rail.onpointerup=()=>{if(slide?.resume)play()};
-        rail.onlostpointercapture=()=>slide=null;
+        rail.onpointerup=e=>{move(e);if(slide?.resume)play()};
+        rail.onlostpointercapture=()=>{slide=null;sliding=false;guide(null)};
         rail.addEventListener('wheel',e=>{
-          if(!total||busy||slide||!e.deltaY||(inner&&!active()))return;
+          if(!total||busy||sliding||!e.deltaY)return;
+          const handle=e.target.closest('button');
+          if(inner&&!handle&&$('Tracks').scrollHeight>$('Tracks').clientHeight)return;
           e.preventDefault();
-          const id=e.target.closest('button')?.id.slice(2)||'Cursor';
+          if(inner)select(regions.indexOf(region));
+          const id=handle?.dataset.part||handle?.id.slice(2)||'Cursor';
           nudge(id,e.deltaY<0 ? .1 : -.1);
         },{passive:false});
       }
-      bindRail('Range');bindRail('Band');
+      bindRail($('Range'));
       function nudge(id,delta){
         const m=active(),value={Start:a,End:b,In:m?.from,Out:m?.to,Cursor:t}[id];
         if(value!=null)adjust(id,value+delta);
@@ -255,11 +325,13 @@
       function key(e){
         if(busy||e.repeat&&e.code==='Space')return;
         if(e.key==='Escape'){finish();return}
-        if(!total||e.target.tagName==='SELECT')return;
+        if(!total||sliding)return;
         if(e.code==='Space'){e.preventDefault();e.stopPropagation();play();return}
         if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
         e.preventDefault();e.stopPropagation();
-        const id=e.target.matches?.('[role=slider]')?e.target.id.slice(2):'Cursor';
+        const slider=e.target.closest?.('[role=slider]');
+        const id=slider?.dataset.part||slider?.id.slice(2)||'Cursor';
+        if(slider?.dataset.part)select(regions.findIndex(m=>m.row.contains(slider)));
         nudge(id,(e.shiftKey?1:.1)*(e.key==='ArrowRight'?1:-1));
       }
       window.addEventListener('keydown',key,true);
@@ -272,9 +344,10 @@
         return [Math.min(x,u),Math.min(y,w),Math.abs(x-u),Math.abs(y-w)];
       }
       shot.onpointerdown=e=>{
-        if(!e.isPrimary||e.button!==0||busy||v.seeking||!total)return;
+        if(!e.isPrimary||e.button!==0||busy||sliding||v.seeking||!total)return;
         pause();t=v.currentTime;paint();shot.setPointerCapture(e.pointerId);
         const el=document.createElement('div');el.className='chosen';
+        el.style.setProperty('--color',nextColor()||'#fff');
         $('Marks').append(el);drag={point:point(e),el};
       };
       shot.onpointermove=e=>{if(drag&&e.isPrimary)place(drag.el,rect(e))};
@@ -287,17 +360,19 @@
             const [u,w,width,height]=m.box;
             return !m.el.hidden&&x>=u&&x<=u+width&&y>=w&&y<=w+height;
           });
-          if(i>=0)select(i);else if(regions.length>=16)tip('В эпизоде уже 16 рамок.');
+          if(i>=0){select(i);regions[i].row.scrollIntoView({block:'nearest'})}else if(regions.length>=16)tip('В эпизоде уже 16 рамок.');
           return;
         }
         if(t<a||t>=b){el.remove();tip('Для выделения выберите кадр внутри эпизода.');return}
         const from=clamp(Math.floor(t*10)/10,a,fix(b-.1)),to=Math.min(b,fix(from+2));
-        place(el,box);regions.push({el,box,from,to,sample:t});select(regions.length-1);
+        const color=nextColor(),num=palette.indexOf(color)+1;
+        const m={el,box,from,to,sample:t,color,num};
+        place(el,box);regions.push(m);addTrack(m);
       };
       shot.onpointercancel=()=>{drag?.el.remove();drag=null};
-      $('Select').onchange=()=>{select(+$('Select').value);seek(active().sample)};
       $('Undo').onclick=()=>{
-        const [old]=regions.splice(selected,1);old.el.remove();
+        if(sliding)return;
+        const [old]=regions.splice(selected,1);old.el.remove();old.row.remove();
         select(Math.min(selected,regions.length-1));
       };
       $('Cancel').onclick=()=>finish();

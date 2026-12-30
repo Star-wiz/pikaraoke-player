@@ -17,8 +17,6 @@ button.pk-add{display:block;margin:9px auto 0;padding:7px 16px;color:var(--accen
 #pkCapture:not(.ready) #epShot{visibility:hidden}
 #epMarks{position:absolute;inset:0;pointer-events:none}
 #epMarks div,.epCover{position:absolute;border-radius:5px;background:#14232d}
-#epMarks div{outline:1px solid #fff8}
-#epMarks div.chosen{outline:2px solid #ffb658}
 @supports ((backdrop-filter:blur(25px)) or (-webkit-backdrop-filter:blur(25px))){
  #epMarks div,.epCover{background:#10253480;backdrop-filter:blur(25px);-webkit-backdrop-filter:blur(25px)}
 }
@@ -86,26 +84,45 @@ body:has(#epPlayer:not([hidden])),body:has(#pkCapture){overflow:hidden}
 #pkCapture .epRail button.right{transform:translate(0,-50%);border-radius:2px 7px 7px 2px}
 .epKnob::after{content:"";display:block;width:2px;height:12px;margin:auto;background:#0d273999}
 #pkCapture .epRail button.epNeedle{width:18px;height:17px;top:0;transform:translateX(-50%);background:white;border:1px solid #415563;border-radius:5px 5px 9px 9px;z-index:2}
-.epNeedle::after,#epBand em{position:absolute;width:2px;top:15px;height:22px;content:"";background:white;pointer-events:none;left:calc(50% - 1px);box-shadow:0 0 2px #111}
+.epNeedle::after,.epTrack em{position:absolute;width:2px;top:15px;height:22px;content:"";background:white;pointer-events:none;left:calc(50% - 1px);box-shadow:0 0 2px #111}
 #pkCapture .epRail button:focus-visible{outline:2px solid white;outline-offset:2px}
-#pkCapture #epWord{background:#15222f;padding:6px 12px 0;border-radius:12px;margin-bottom:10px;color:var(--amber)}
-#pkCapture #epBand{height:36px;--ink:var(--amber)}
-#epBand em{top:5px;height:26px}
-#pkCapture #epSpan{cursor:grab;height:14px;top:calc(50% - 7px);border-radius:0}
-#epSpan:active{cursor:grabbing}
-#pkCapture #epUndo,#pkCapture #epSelect{padding:4px 8px;font:inherit;color:var(--amber);border:1px solid #886746;border-radius:7px;background:#30251b}
-#epWindow{color:var(--amber)}
-#epWord.empty #epBand,#epWord.empty #epUndo{visibility:hidden}
+#pkCapture #epWord{background:#15222f;padding:7px 10px;border-radius:12px;margin-bottom:10px;color:var(--selected)}
+#epWord.empty{display:none}
+#epWord .epLabels{gap:6px;color:inherit;font-size:14px}
+#epLabel{font-weight:650}
+#pkCapture #epUndo{padding:4px 9px;font:inherit;color:#dae6f3}
+#epTracks{max-height:min(25vh,208px);overflow-y:auto;overscroll-behavior:contain;margin-top:4px;scrollbar-width:thin}
+.epTrack{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;border-radius:7px;padding:0 8px 0 3px}
+.epTrack.chosen{background:color-mix(in srgb,var(--color) 10%,transparent)}
+#pkCapture .epTrack .epRail{height:36px;touch-action:pan-y;--ink:var(--color);margin:0 16px 0 21px}
+#pkCapture .epTrack .epRail::before{background:#2a3d4b;height:4px;top:calc(50% - 2px)}
+.epTrack em{top:2px;height:calc(100% - 4px);z-index:3}
+.epGuide{position:absolute;inset-block:0;width:2px;transform:translateX(-1px);background:#fff;box-shadow:0 0 6px #fff;pointer-events:none;z-index:4}
+#pkCapture .epTrack i{cursor:grab;height:14px;top:calc(50% - 7px);border-radius:0;opacity:.78;min-width:2px}
+#pkCapture .epTrack i:active{cursor:grabbing}
+#pkCapture .epTrack.chosen i,#pkCapture .epTrack.covering i{opacity:1}
+#pkCapture .epTrack .epKnob{height:22px;width:16px}
+#pkCapture .epTrack.chosen .epKnob{height:26px}
+#pkCapture .epTrack .epTag{border:1px solid var(--color);color:var(--color);background:transparent;padding:0;font:700 13px system-ui;border-radius:7px;width:28px;height:26px;touch-action:pan-y}
+#pkCapture .epTrack.chosen .epTag{background:var(--color);color:#0c1822}
+#epMarks div{outline:2px solid var(--color);outline-offset:-1px}
+#epMarks div.chosen{outline:3px solid var(--color)}
+#epMarks div.outlineOnly{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;outline-style:dashed;opacity:.65}
+#epMarks div[data-num]::after{content:attr(data-num);position:absolute;top:0;left:0;min-width:21px;text-align:center;color:#0c1822;background:var(--color);font:bold 13px/21px system-ui;border-radius:3px 0 5px 0}
+#epShot.previewing #epMarks div{outline:none}
+#epShot.previewing #epMarks div::after{display:none}
 #pkCapture #epSave{margin-left:auto}
 #pkCapture .epActions{justify-content:flex-start}
 #pkCapture:not(.ready) footer{visibility:hidden}
 @media(max-width:600px),(max-height:500px){
  #pkCapture footer{padding:3px 0 5px;width:92vw}
  #pkCapture .epLabels,#pkCapture .epActions{gap:4px;font-size:12px}
- #pkCapture .epActions button,#pkCapture #epUndo,#pkCapture #epSelect{padding:6px 5px;font-size:12px}
+ #pkCapture .epActions button,#pkCapture #epUndo{padding:6px 5px;font-size:12px}
  #pkCapture #epWord{padding:3px 5px 0;margin-bottom:4px}
  #pkCapture #epRange{height:40px}
- #pkCapture #epBand{height:32px}
+ #pkCapture .epTrack .epRail{height:32px}
+ #epWord .epLabels{font-size:12px}
+ #epTracks{max-height:max(96px,24vh)}
  #pkCapture .epRail button.epNeedle{height:14px}
  #pkCapture .epLabels b{margin-left:0}
 }
@@ -114,4 +131,5 @@ body:has(#epPlayer:not([hidden])),body:has(#pkCapture){overflow:hidden}
  #pkCapture header{grid-column:1/-1}
  #pkCapture footer{width:95%;align-self:center}
  #epSpace{min-width:0}
+ #epTracks{max-height:clamp(32px,100vh - 213px,154px)}
 }
