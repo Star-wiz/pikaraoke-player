@@ -207,8 +207,19 @@
       const c=document.createElement('canvas');
       c.width=Math.max(1,Math.round(w*v.videoWidth));c.height=Math.max(1,Math.round(h*v.videoHeight));
       c.getContext('2d').drawImage(v,x*v.videoWidth,y*v.videoHeight,c.width,c.height,0,0,c.width,c.height);
-      $('Crops').append(c);
-      const el=document.createElement('div');el.className='epCover';picture.append(el);
+      const num=s.item.block_ids?.[i]??i+1;
+      const color=window.pkEpisodeFX.palette[num-1];
+      const answer=document.createElement('div');
+      answer.className='epSolution';
+      const label=document.createElement('span');
+      label.textContent='Блок '+num;
+      answer.append(label,c);
+      $('Crops').append(answer);
+      const el=document.createElement('div');el.className='epCover';
+      el.dataset.num=num;
+      el.setAttribute('aria-label','Блок '+num);
+      for(const node of [answer,el])node.style.setProperty('--block-color',color);
+      picture.append(el);
       const follow=windowTimes||s.item.follow===false?null:tracker(rect);
       follow?.(); // Use the exact selected word as the reference, not the first frame.
       // A hidden element still needs geometry before the first visible frame.

@@ -115,3 +115,12 @@ def test_markers_follow_current_track_and_deletion(episode):
     pc = client.application.config["KARAOKE_INSTANCE"].playback_controller
     pc.now_playing_filename = pc.now_playing_filename.replace("clip.mp4", "other.mp4")
     assert client.get("/games/markers").json == []
+
+
+def test_block_ids_preserve_colors_after_deleting_a_box(episode):
+    client, data = episode
+    saved = dict(data, block_ids=[3, 1], windows=[[7, 9, 10], [9, 10, 14]])
+    assert client.post(URL, json=saved).status_code == 201
+    assert client.get(URL).json[0]["block_ids"] == [3, 1]
+    for ids in ([1], [1, 1], [0, 1], [17, 2], [True, 2], [[], 2], "12"):
+        assert client.post(URL, json=dict(saved, block_ids=ids)).status_code == 400

@@ -18,9 +18,9 @@ button.pk-add{display:block;margin:9px auto 0;padding:7px 16px;color:var(--accen
 .epCover{z-index:1;pointer-events:none}
 #epPicture{isolation:isolate}
 #epMarks{position:absolute;inset:0;pointer-events:none}
-#epMarks div,.epCover{position:absolute;border-radius:5px;background:#14232d}
+.epCover{position:absolute;border-radius:5px;background:#14232d}
 @supports ((backdrop-filter:blur(25px)) or (-webkit-backdrop-filter:blur(25px))){
- #epMarks div,.epCover{background:#102534e6;backdrop-filter:blur(25px);-webkit-backdrop-filter:blur(25px)}
+ .epCover{background:#102534e6;backdrop-filter:blur(25px);-webkit-backdrop-filter:blur(25px)}
 }
 #pkCapture footer{width:min(90vw,1060px);margin:auto;padding:12px 0 15px}
 .epLabels{color:#a3b9c7;font-variant-numeric:tabular-nums}
@@ -109,12 +109,14 @@ body:has(#epPlayer:not([hidden])),body:has(#pkCapture){overflow:hidden}
 #pkCapture .epTrack.chosen .epKnob{height:26px}
 #pkCapture .epTrack .epTag{border:1px solid var(--color);color:var(--color);background:transparent;padding:0;font:700 13px system-ui;border-radius:7px;width:28px;height:26px;touch-action:pan-y}
 #pkCapture .epTrack.chosen .epTag{background:var(--color);color:#0c1822}
-#epMarks div{outline:2px solid var(--color);outline-offset:-1px}
-#epMarks div.chosen{outline:3px solid var(--color)}
-#epMarks div.outlineOnly{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;outline-style:dashed;opacity:.65}
-#epMarks div[data-num]::after{content:attr(data-num);position:absolute;top:0;left:0;min-width:21px;text-align:center;color:#0c1822;background:var(--color);font:bold 13px/21px system-ui;border-radius:3px 0 5px 0}
-#epShot.previewing #epMarks div{outline:none}
-#epShot.previewing #epMarks div::after{display:none}
+/* Editor guides never obscure the lyrics, including while dragging or playing. */
+#epMarks div{position:absolute;border-radius:5px;outline:2px dashed var(--color);outline-offset:-1px;opacity:.65;filter:drop-shadow(0 1px 1px #000)}
+#epMarks div.activeTime,#epMarks div.chosen{opacity:1}
+#epMarks div.chosen{outline-width:3px}
+.epCover{outline:3px solid var(--block-color);outline-offset:-2px;box-shadow:0 1px 5px #0009;display:grid;place-items:center;container-type:size}
+.epCover::after{content:attr(data-num);color:var(--block-color);font:800 clamp(12px,min(62cqh,60cqw),34px)/1 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.epSolution{display:grid;gap:5px;padding:6px;border:2px solid var(--block-color);border-radius:9px;color:var(--block-color);font-weight:700}
+
 #pkCapture #epSave{margin-left:auto}
 #pkCapture .epActions{justify-content:flex-start}
 #pkCapture:not(.ready) footer{visibility:hidden}

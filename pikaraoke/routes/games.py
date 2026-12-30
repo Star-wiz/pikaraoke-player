@@ -120,6 +120,14 @@ def checked_episode(data):
         if min(w, h) < .005 or x + w > 1.000001 or y + h > 1.000001:
             abort(400)
     episode = dict(song, start=start, at=at, end=end, boxes=boxes)
+    # Preserve the palette slots after deleting or reusing an earlier number.
+    if "block_ids" in data:
+        ids = data["block_ids"]
+        if (not isinstance(ids, list) or len(ids) != len(boxes)
+                or any(type(n) is not int or not 1 <= n <= 16 for n in ids)
+                or len(set(ids)) != len(ids)):
+            abort(400)
+        episode["block_ids"] = ids
     # Older clients send boxes without timing. Keep their original tracking behaviour.
     if "windows" in data:
         windows = data["windows"]

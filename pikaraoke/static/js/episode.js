@@ -5,18 +5,18 @@
   const time=t=>Math.floor(t/60)+':'+(Math.floor(t*10+1e-7)%600/10).toFixed(1).padStart(4,'0');
   // Follow the media clock, so a pause freezes a dissolve and a seek resets it.
   const smooth=x=>x*x*(3-2*x);
+  const palette=['#ffbd62','#64ceff','#ff82ae','#98ed85','#c59aff','#ff8968','#65ebda','#efed70',
+                 '#959dff','#f093ff','#56e7a0','#ff9e3e','#99d8c5','#bddfff','#d8ae85','#f6b6ce'];
   window.pkEpisodeFX={
+    palette,
     gain(t,start,end){
       const fade=Math.min(.5,(end-start)/2);
       return fade>0?smooth(clamp(Math.min(t-start,end-t)/fade,0,1)):0;
     },
-    cover(el,t,from,to,editing=false){
-      const on=t>=from&&t<to;
+    cover(el,t,from,to){
       const opacity=t<from?0:1-smooth(clamp((t-to)/.5,0,1));
-      el.hidden=!editing&&!opacity;
-      el.style.opacity=editing?'':String(opacity);
-      el.classList.toggle('outlineOnly',editing&&!on);
-      return on;
+      el.hidden=!opacity;
+      el.style.opacity=String(opacity);
     }
   };
   async function post(path,body){
@@ -127,8 +127,6 @@
       const tip=text=>$('Tip').textContent=text;
       let total=0,a=0,b=0,t=0,selected=-1,drag=null,busy=false,done=false,raf=0,stopAt=0;
       const active=()=>regions[selected];
-      const palette=['#ffbd62','#64ceff','#ff82ae','#98ed85','#c59aff','#ff8968','#65ebda','#efed70',
-                     '#959dff','#f093ff','#56e7a0','#ff9e3e','#99d8c5','#bddfff','#d8ae85','#f6b6ce'];
       const nextColor=()=>palette.find(c=>!regions.some(m=>m.color===c));
       let sliding=false;
       ui.querySelectorAll('[role=slider]').forEach(el=>{
@@ -171,10 +169,10 @@
         for(const m of regions){
           m.needle.hidden=t<a||t>b;
           m.needle.style.left=cursor;
-          const on=window.pkEpisodeFX.cover(m.el,t,m.from,m.to,v.paused);
+          const on=t>=m.from&&t<m.to;
+          m.el.classList.toggle('activeTime',on);
           m.row.classList.toggle('covering',on);
         }
-        shot.classList.toggle('previewing',!v.paused);
       }
       function layout(){
         const m=active(),len=b-a;
@@ -442,6 +440,7 @@
         pause();busy=true;$('Cancel').disabled=true;layout();
         try{
           await post('/games/episodes',{url,start:a,end:b,at:regions[0].sample,
+            block_ids:regions.map(m=>m.num),
             boxes:regions.map(m=>m.box),windows:regions.map(m=>[m.from,m.sample,m.to])});
           finish();
           const toast=document.createElement('div');toast.className='epToast';
