@@ -191,20 +191,28 @@
       return [x/W,y/H,rect[2],rect[3]];
     };
   }
-  function prepare(s){
+  async function prepare(s){
     $('Crops').replaceChildren();
-    s.masks=s.item.boxes.map(rect=>{
+    s.masks=[];
+    const samples = s.item.windows;
+    for(const [i,rect] of s.item.boxes.entries()){
+      const windowTimes=samples?.[i];
+      // A later lyric may not even be present in the first selected frame.
+      if(windowTimes && Math.abs(v.currentTime-windowTimes[1])>.001){
+        await seek(v,windowTimes[1]);
+        if(run!==s)return;
+      }
       const [x,y,w,h]=rect;
       const c=document.createElement('canvas');
       c.width=Math.max(1,Math.round(w*v.videoWidth));c.height=Math.max(1,Math.round(h*v.videoHeight));
       c.getContext('2d').drawImage(v,x*v.videoWidth,y*v.videoHeight,c.width,c.height,0,0,c.width,c.height);
       $('Crops').append(c);
       const el=document.createElement('div');el.className='epCover';picture.append(el);
-      const follow=s.item.follow===false?null:tracker(rect);
+      const follow=windowTimes||s.item.follow===false?null:tracker(rect);
       follow?.(); // Use the exact selected word as the reference, not the first frame.
-      position(el,rect);
-      return {el,rect,follow};
-    });
+      position(el,windowTimes?null:rect);
+      s.masks.push({el,rect,follow,windowTimes});
+    }
   }
   function reveal(s){
     if(run!==s)return;
@@ -215,13 +223,20 @@
     if(s!==run||s.finished)return;
     const t=v.currentTime,item=s.item;
     $('Progress').value=Math.max(0,(t-item.start)/(s.end-item.start));
+    if(item.windows){
+      // Explicit intervals are authoritative, just as in the editor preview.
+      for(const m of s.masks){
+        const [from,,to]=m.windowTimes;
+        m.el.hidden=t<from||t>=to;
+      }
+    }
     if(t>=s.end-.012||v.ended){
       s.finished=true;v.pause();$('Pause').hidden=true;
       $('Progress').value=1;
       $('Status').textContent='Сейчас откроется ответ…';
       timer=setTimeout(()=>reveal(s),1000*(item.delay??2));return;
     }
-    if(!v.seeking&&v.readyState>=2&&t-s.last>.06){
+    if(!item.windows&&!v.seeking&&v.readyState>=2&&t-s.last>.06){
       s.last=t;
       for(const m of s.masks){
         if(item.hide!=null&&t<item.hide){position(m.el,null);continue}
@@ -271,7 +286,8 @@
       await frameAt(v,item);
       if(run!==s)return;
       s.end=Math.min(item.end,v.duration);
-      fit();prepare(s);
+      fit();await prepare(s);
+      if(run!==s)return;
       await seek(v,item.start);
       if(run!==s)return;
       picture.style.visibility='visible';s.ready=true;

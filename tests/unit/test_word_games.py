@@ -80,3 +80,25 @@ def test_range_and_access(episode, monkeypatch):
     monkeypatch.setattr(games, "is_admin", lambda: False)
     for endpoint in ["/games", URL, url]:
         assert client.get(endpoint).status_code == 403
+
+
+def test_independent_mask_times(episode):
+    client, data = episode
+    data["windows"] = [[7, 7.4, 9], [11.2, 12, 14]]
+    assert client.post(URL, json=data).status_code == 201
+    saved = client.get(URL).json[0]
+    assert saved["windows"] == data["windows"]
+    assert saved["at"] == 7.4
+    assert saved["boxes"] == data["boxes"]
+
+
+@pytest.mark.parametrize("bad", [
+    None, [], [[8, 8, 10]], [[6, 7, 9], [10, 10, 12]],
+    [[7, 7, 9], [11, 12, 15]], [[7, 7, 9], [11, 12, 12]],
+    [[7, 7, 9], [10, 10, 10.05]], [[7, 7, 9], [10, 10, float('nan')]],
+    [[7, 7, 9], [10, 9, 12]], [[7, 7, 9], [10, 12]],
+])
+def test_invalid_mask_windows(episode, bad):
+    client, data = episode
+    assert client.post(URL, json=dict(data, windows=bad)).status_code == 400
+    assert client.get(URL).json == []

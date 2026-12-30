@@ -108,7 +108,7 @@ def checked_episode(data):
     start, at, end = (data.get(k) for k in ("start", "at", "end"))
     if not all(map(number, (start, at, end))) or not start <= at < end:
         abort(400)
-    if end - start < .2 or (duration and end > duration + .1):
+    if end - start < .2 - 1e-8 or (duration and end > duration + .1):
         abort(400)
     boxes = data.get("boxes")
     if not isinstance(boxes, list) or not 1 <= len(boxes) <= 16:
@@ -119,7 +119,21 @@ def checked_episode(data):
         x, y, w, h = box
         if min(w, h) < .005 or x + w > 1.000001 or y + h > 1.000001:
             abort(400)
-    return dict(song, start=start, at=at, end=end, boxes=boxes)
+    episode = dict(song, start=start, at=at, end=end, boxes=boxes)
+    # Older clients send boxes without timing. Keep their original tracking behaviour.
+    if "windows" in data:
+        windows = data["windows"]
+        if not isinstance(windows, list) or len(windows) != len(boxes):
+            abort(400)
+        for window in windows:
+            if not isinstance(window, list) or len(window) != 3 or not all(map(number, window)):
+                abort(400)
+            show, sample, stop = window
+            if not start <= show <= sample < stop <= end or stop - show < .1 - 1e-8:
+                abort(400)
+        episode["windows"] = windows
+        episode["at"] = windows[0][1]
+    return episode
 
 
 @games_bp.route("/episodes", methods=["GET", "POST", "DELETE"])

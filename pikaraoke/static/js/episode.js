@@ -1,8 +1,8 @@
-// One frozen frame over the current player. Scrubbing does not seek its live HLS stream.
+// Edit the original video independently of the paused karaoke stream.
 (() => {
   const base=window.pikaraokeConfig.basePath;
   const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
-  const time=t=>Math.floor(t/60)+':'+(Math.floor(t*10)%600/10).toFixed(1).padStart(4,'0');
+  const time=t=>Math.floor(t/60)+':'+(Math.floor(t*10+1e-7)%600/10).toFixed(1).padStart(4,'0');
   async function post(path,body){
     const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(!r.ok)throw Error(({403:'Войдите как администратор PiKaraoke.',409:'Песня меняется. Повторите позже.',
@@ -18,18 +18,14 @@
       if(!url||document.getElementById('pkCapture'))return;
       if(video&&(video.seeking||video.readyState<2))return notify('Дождитесь загрузки кадра.');
       add.disabled=true;
-      const still=document.createElement('canvas');
+
       const at=video?video.currentTime:Number(np.now_playing_position)||0;
       let resume=false;
       const transport=action=>post('/pk_transport',{url,action});
       try{
-        if(video){
-          still.dataset.live='yes';still.width=video.videoWidth;still.height=video.videoHeight;
-          still.getContext('2d').drawImage(video,0,0);
-        }
         const song=await post('/games/current',{url});
         if(!np.is_paused){await transport('pause');resume=true}
-        await capture({still,at,url,song,state});
+        await capture({at,url,song,state});
       }catch(err){notify(err.message)}
       finally{
         add.disabled=false;
@@ -40,144 +36,281 @@
     };
   }
   window.pkEpisodeButton=button;
-  function capture({still,at,url,song,state}){
+  function capture({at,url,song,state}){
     return new Promise((resolve,reject)=>{
       const ui=document.createElement('div');
       ui.id='pkCapture';ui.className='ep-ui';
       ui.innerHTML=`
-        <header><b>Добавить в игру</b><span id="epTip" role="status">Обведите одно или несколько слов</span>
+        <header><b>Добавить в игру</b><span id="epTip" role="status">Обведите слово на видео</span>
           <button id="epCancel">Отмена</button></header>
-        <div id="epSpace"><div id="epShot"><canvas></canvas><div id="epMarks"></div></div></div>
+        <div id="epSpace"><div id="epShot"><video playsinline disablepictureinpicture preload="auto"></video><div id="epMarks"></div></div></div>
         <footer>
-          <div class="epLabels"><label for="epStart">Начало <b></b></label><span></span><label for="epEnd">Конец <b></b></label></div>
-          <div id="epRange"><i></i><em></em>
-            <input type="range" id="epStart" aria-label="Начало эпизода" min="0" step="0.1">
-            <input type="range" id="epEnd" aria-label="Конец эпизода" min="0" step="0.1">
+          <div class="epLabels"><span>Начало <b id="epA"></b></span><strong id="epClock"></strong><span>Конец <b id="epB"></b></span></div>
+          <div id="epRange" class="epRail">
+            <i></i><span id="epStripe"></span>
+            <button id="epStart" class="epKnob left" role="slider" aria-label="Начало эпизода"></button>
+            <button id="epEnd" class="epKnob right" role="slider" aria-label="Конец эпизода"></button>
+            <button id="epCursor" class="epNeedle" role="slider" aria-label="Позиция воспроизведения"></button>
           </div>
-          <div class="epActions"><button id="epUndo" disabled>↶ Отменить рамку</button>
-            <button class="primary" id="epSave" disabled>Сохранить эпизод</button></div>
+          <div id="epWord">
+            <div class="epLabels">
+              <select id="epSelect" aria-label="Выбрать рамку"><option>Нет рамок</option></select>
+              <span id="epWindow">Обведите слово</span>
+              <button id="epUndo" title="Удалить выбранную рамку" disabled>Удалить</button>
+            </div>
+            <div class="epRail" id="epBand">
+              <i id="epSpan" title="Перетащите интервал"></i><em></em>
+              <button id="epIn" class="epKnob left" role="slider" aria-label="Скрыть слово с"></button>
+              <button id="epOut" class="epKnob right" role="slider" aria-label="Скрывать слово до"></button>
+            </div>
+          </div>
+          <div class="epActions">
+            <button id="epPlay" disabled title="С текущей позиции · Пробел">▶ Пуск</button>
+            <button id="epReplay" disabled>↺ Весь эпизод</button>
+            <button class="primary" id="epSave" disabled>Добавить в игру</button>
+          </div>
         </footer>`;
       document.body.append(ui);
       const $=id=>ui.querySelector('#ep'+id);
-      const canvas=ui.querySelector('canvas'),ctx=canvas.getContext('2d'),shot=$('Shot');
-      const preview=document.createElement('video');
-      preview.muted=true;preview.playsInline=true;preview.preload='metadata';
-      const start=$('Start'),end=$('End'),boxes=[];
-      let duration,anchor,drag=null,busy=false,done=false,peek=null,reset;
-      const loadLimit=setTimeout(()=>finish('Не удалось получить кадр песни.'),15000);
-      const observer=new ResizeObserver(fit);
-      observer.observe($('Space'));
+      const v=ui.querySelector('video'),shot=$('Shot'),regions=[];
+      const fix=n=>Math.round(n*10)/10;
+      const tip=text=>$('Tip').textContent=text;
+      let total=0,a=0,b=0,t=0,selected=-1,drag=null,busy=false,done=false,raf=0,stopAt=0;
+      const active=()=>regions[selected];
+      ui.querySelectorAll('[role=slider]').forEach(el=>{
+        el.title=el.getAttribute('aria-label')+' · Колесо мыши ±0,1 с';
+      });
+      const timeout=setTimeout(()=>finish('Не удалось открыть видео.'),15000);
       const monitor=setInterval(()=>{
         if(state()?.now_playing_url!==url&&!busy)finish('Песня сменилась. Эпизод не добавлен.');
       },500);
-      function key(e){
-        if(e.key==='Escape'&&!busy)finish();
-        if(e.key===' '&&e.target===document.body)e.preventDefault();
-      }
-      window.addEventListener('keydown',key,true);
       function finish(error){
         if(done)return;
-        done=true;clearTimeout(loadLimit);clearTimeout(reset);clearInterval(monitor);
+        done=true;clearTimeout(timeout);clearInterval(monitor);cancelAnimationFrame(raf);
         window.removeEventListener('keydown',key,true);
-        observer.disconnect();preview.onerror=null;preview.onseeked=null;
-        preview.removeAttribute('src');preview.load();ui.remove();
+        document.removeEventListener('visibilitychange',background);
+        observer.disconnect();v.onerror=v.onseeked=v.onloadedmetadata=null;
+        v.pause();v.removeAttribute('src');v.load();ui.remove();
         if(error)reject(Error(error));else resolve();
       }
       function fit(){
-        const k=Math.min($('Space').clientWidth/canvas.width,$('Space').clientHeight/canvas.height);
-        shot.style.width=k*canvas.width+'px';shot.style.height=k*canvas.height+'px';
+        if(!v.videoWidth)return;
+        const scale=Math.min($('Space').clientWidth/v.videoWidth,$('Space').clientHeight/v.videoHeight);
+        shot.style.width=scale*v.videoWidth+'px';shot.style.height=scale*v.videoHeight+'px';
       }
-      function restore(){
-        peek=null;ctx.drawImage(still,0,0,canvas.width,canvas.height);
-        $('Marks').hidden=false;
+      const observer=new ResizeObserver(fit);observer.observe($('Space'));
+      function place(el,rect){
+        ['left','top','width','height'].forEach((k,i)=>el.style[k]=100*rect[i]+'%');
       }
-      // The two handles face outward so even a short excerpt has two hit targets.
-      function drawRange(){
-        const a=+start.value,b=+end.value;
-        const range=$('Range');
-        range.style.setProperty('--lo',100*a/duration+'%');
-        range.style.setProperty('--hi',100*b/duration+'%');
-        range.style.setProperty('--mark',100*anchor/duration+'%');
-        ui.querySelector('[for=epStart] b').textContent=time(a);
-        ui.querySelector('[for=epEnd] b').textContent=time(b);
-        ui.querySelector('.epLabels span').textContent=(b-a).toFixed(1)+' с';
+      function knob(id,value,origin,length){
+        const el=$(id);
+        el.style.left=(value-origin)*100/length+'%';
+        el.setAttribute('aria-valuemin',origin);el.setAttribute('aria-valuemax',fix(origin+length));
+        el.setAttribute('aria-valuenow',fix(value));el.setAttribute('aria-valuetext',time(value));
       }
-      function init(){
-        clearTimeout(loadLimit);canvas.width=still.width;canvas.height=still.height;
-        start.disabled=end.disabled=false;fit();restore();drawRange();ui.classList.add('ready');
+      function paint(){
+        if(!total)return;
+        $('Clock').textContent=time(t)+' / '+time(total);
+        knob('Cursor',t,0,total);
+        const needle=$('Band').querySelector('em');
+        needle.hidden=t<a||t>b;
+        needle.style.left=clamp((t-a)/(b-a),0,1)*100+'%';
+        for(const m of regions)m.el.hidden=t<m.from||t>=m.to;
       }
-      start.disabled=end.disabled=true;
-      preview.onloadedmetadata=()=>{
-        duration=Math.floor(10*Math.min(preview.duration,song.duration||Infinity))/10;
-        if(!Number.isFinite(duration)||duration<.3||at>duration+.5)return finish('Проверьте длительность видео.');
-        anchor=clamp(at,0,duration-.1);
-        start.max=end.max=duration;
-        start.value=Math.max(0,anchor-5);end.value=Math.min(duration,anchor+4);
-
-        if(still.dataset.live)init();
-        else preview.currentTime=anchor;
-      };
-      preview.onseeked=()=>{
-        if(!ui.classList.contains('ready')){
-          still.width=preview.videoWidth;still.height=preview.videoHeight;
-          still.getContext('2d').drawImage(preview,0,0);
-          init();
-        }else if(peek!==null){
-          ctx.drawImage(preview,0,0,canvas.width,canvas.height);$('Marks').hidden=true;
+      function layout(){
+        const m=active(),len=b-a;
+        $('A').textContent=time(a);$('B').textContent=time(b);
+        knob('Start',a,0,total);knob('End',b,0,total);
+        const span=(el,x,y)=>{el.style.left=x*100+'%';el.style.width=(y-x)*100+'%'};
+        span($('Range').querySelector('i'),a/total,b/total);
+        $('Word').classList.toggle('empty',!m);
+        $('Save').disabled=$('Undo').disabled=$('Select').disabled=!m||busy;
+        $('Stripe').hidden=!m;
+        if(m){
+          $('Window').textContent=time(m.from)+' – '+time(m.to)+' · '+fix(m.to-m.from).toFixed(1)+' с';
+          span($('Stripe'),m.from/total,m.to/total);
+          span($('Span'),(m.from-a)/len,(m.to-a)/len);
+          knob('In',m.from,a,len);knob('Out',m.to,a,len);
+        }else $('Window').textContent='Обведите слово на кадре';
+        paint();
+      }
+      function select(index){
+        selected=index;
+        const list=$('Select');list.replaceChildren();
+        if(!regions.length)list.add(new Option('Нет рамок',''));
+        regions.forEach((m,i)=>{
+          m.el.classList.toggle('chosen',i===index);
+          list.add(new Option('Рамка '+(i+1),String(i)));
+        });
+        list.selectedIndex=Math.max(0,index);
+        tip(active()?'За края меняйте время, за середину двигайте интервал':'Обведите слово на видео');
+        layout();
+      }
+      function pause(){
+        cancelAnimationFrame(raf);v.pause();$('Play').textContent='▶ Пуск';
+      }
+      function seek(pos){
+        pause();t=clamp(pos,0,total);
+        v.currentTime=Math.min(t,Math.max(0,v.duration-.01));paint();
+      }
+      function tick(){
+        if(done||v.paused)return;
+        if(!v.seeking){
+          t=v.currentTime;
+          if(t>=stopAt){seek(stopAt);return}
+          paint();
         }
+        raf=requestAnimationFrame(tick);
+      }
+      async function play(whole=false){
+        if(!total||busy)return;
+        if(!whole&&!v.paused){pause();return}
+        if(whole||t>=total-.01||Math.abs(t-b)<.01)seek(a);
+        stopAt=t<b?b:total;
+        try{
+          await v.play();
+          if(done||v.paused)return;
+          $('Play').textContent='Ⅱ Пауза';cancelAnimationFrame(raf);tick();
+        }catch(e){if(e.name!=='AbortError')tip('Не удалось запустить видео со звуком.')}
+      }
+      function background(){if(document.hidden)pause()}
+      document.addEventListener('visibilitychange',background);
+      v.onended=()=>{pause();t=total;paint()};
+      v.ontimeupdate=()=>{if(!v.paused&&!v.seeking&&v.currentTime>=stopAt)seek(stopAt)};
+      v.onloadedmetadata=()=>{
+        total=Math.floor(10*Math.min(v.duration,song.duration||Infinity))/10;
+        if(!Number.isFinite(total)||total<.3||!v.videoWidth)return finish('Проверьте длительность видео.');
+        t=clamp(at,0,total-.1);a=Math.max(0,fix(t-5));b=Math.min(total,fix(t+4));
+        fit();layout();v.currentTime=t;
       };
-      preview.onerror=()=>finish('Браузер не может открыть исходное видео. Подойдёт MP4 с H.264 или WebM.');
-      preview.src=base+'/games/video/'+song.track;
-      for(const input of [start,end]){
-        input.oninput=()=>{
-          if(input===start)start.value=Math.min(+start.value,Math.floor(anchor*10)/10,+end.value-.2);
-          else end.value=Math.max(+end.value,Math.floor(anchor*10+1)/10,+start.value+.2);
-          drawRange();
-          peek=+input.value;preview.currentTime=Math.max(0,peek-(input===end ? .06 : 0));
-          clearTimeout(reset);reset=setTimeout(restore,950);
+      v.onseeked=()=>{
+        clearTimeout(timeout);ui.classList.add('ready');
+        $('Play').disabled=$('Replay').disabled=false;
+      };
+      v.onerror=()=>finish('Браузер не может открыть исходное видео. Подойдёт MP4 с H.264 или WebM.');
+      v.volume=clamp(Number(state()?.volume??.85),0,1);
+      v.src=base+'/games/video/'+song.track;
+      $('Play').onclick=()=>play();$('Replay').onclick=()=>play(true);
+      function trim(){
+        for(const m of regions){
+          m.from=clamp(m.from,a,fix(b-.1));m.to=clamp(m.to,fix(m.from+.1),b);
+          if(m.sample<m.from||m.sample>=m.to)m.sample=(m.from+m.to)/2;
+        }
+      }
+      function adjust(id,pos,slide){
+        const m=active();pos=fix(pos);
+        // Reconstruct from the grab point to avoid squeezing a mask irreversibly
+        // if the user overshoots a boundary and drags it back.
+        if(slide?.original)slide.original.forEach((old,i)=>Object.assign(regions[i],old));
+        switch(id){
+          case 'Start':a=clamp(pos,0,fix(b-.2));pos=a;break;
+          case 'End':b=clamp(pos,fix(a+.2),total);pos=b;break;
+          case 'In':m.from=clamp(pos,a,fix(m.to-.1));pos=m.from;break;
+          case 'Out':m.to=clamp(pos,fix(m.from+.1),b);pos=Math.max(m.from,m.to-.04);break;
+          case 'Span':
+            m.from=clamp(pos,a,fix(b-slide.width));m.to=fix(m.from+slide.width);
+            m.sample=m.from+slide.offset;pos=m.sample;break;
+        }
+        trim();seek(pos);layout();
+      }
+      function bindRail(id){
+        const rail=$(id),inner=id==='Band';
+        let slide=null;
+        function move(e){
+          if(!slide||e.pointerId!==slide.pointer)return;
+          const pos=slide.origin+(e.clientX-slide.x)*slide.scale;
+          adjust(slide.id,pos,slide);
+        }
+        rail.onpointerdown=e=>{
+          const m=active();
+          if(busy||!e.isPrimary||e.button!==0||!total||(inner&&!m))return;
+          e.preventDefault();
+          const r=rail.getBoundingClientRect(),scale=(inner?b-a:total)/r.width;
+          const handle=e.target.closest('button,#epSpan');
+          const part=handle?handle.id.slice(2):'Cursor';
+          const value={Start:a,End:b,In:m?.from,Out:m?.to,Span:m?.from,Cursor:t};
+          const origin=handle?value[part]:(inner?a:0)+(e.clientX-r.left)*scale;
+          const original=['Start','End','In','Out'].includes(part)
+            ?regions.map(({from,to,sample})=>({from,to,sample})):null;
+          slide={id:part,x:e.clientX,scale,origin,pointer:e.pointerId,original,
+                 resume:part==='Cursor'&&!v.paused,
+                 width:m?fix(m.to-m.from):0,offset:m?m.sample-m.from:0};
+          rail.setPointerCapture(e.pointerId);pause();move(e);
         };
-        input.onchange=()=>{clearTimeout(reset);reset=setTimeout(restore,300)};
+        rail.onpointermove=move;
+        rail.onpointerup=()=>{if(slide?.resume)play()};
+        rail.onlostpointercapture=()=>slide=null;
+        rail.addEventListener('wheel',e=>{
+          if(!total||busy||slide||!e.deltaY||(inner&&!active()))return;
+          e.preventDefault();
+          const id=e.target.closest('button')?.id.slice(2)||'Cursor';
+          nudge(id,e.deltaY<0 ? .1 : -.1);
+        },{passive:false});
       }
-      function render(extra){
-        $('Marks').replaceChildren();
-        for(const box of extra?[...boxes,extra]:boxes){
-          const m=document.createElement('div');
-          ['left','top','width','height'].forEach((k,i)=>m.style[k]=100*box[i]+'%');
-          $('Marks').append(m);
-        }
-        $('Undo').disabled=$('Save').disabled=busy||!boxes.length;
+      bindRail('Range');bindRail('Band');
+      function nudge(id,delta){
+        const m=active(),value={Start:a,End:b,In:m?.from,Out:m?.to,Cursor:t}[id];
+        if(value!=null)adjust(id,value+delta);
       }
+      function key(e){
+        if(busy||e.repeat&&e.code==='Space')return;
+        if(e.key==='Escape'){finish();return}
+        if(!total||e.target.tagName==='SELECT')return;
+        if(e.code==='Space'){e.preventDefault();e.stopPropagation();play();return}
+        if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+        e.preventDefault();e.stopPropagation();
+        const id=e.target.matches?.('[role=slider]')?e.target.id.slice(2):'Cursor';
+        nudge(id,(e.shiftKey?1:.1)*(e.key==='ArrowRight'?1:-1));
+      }
+      window.addEventListener('keydown',key,true);
       function point(e){
         const r=shot.getBoundingClientRect();
         return [clamp((e.clientX-r.left)/r.width,0,1),clamp((e.clientY-r.top)/r.height,0,1)];
       }
       function rect(e){
-        const [x,y]=point(e),[u,w]=drag;
+        const [x,y]=point(e),[u,w]=drag.point;
         return [Math.min(x,u),Math.min(y,w),Math.abs(x-u),Math.abs(y-w)];
       }
       shot.onpointerdown=e=>{
-        if(!e.isPrimary||e.button!==0||busy||boxes.length>=16||!ui.classList.contains('ready'))return;
-        clearTimeout(reset);restore();shot.setPointerCapture(e.pointerId);drag=point(e);
+        if(!e.isPrimary||e.button!==0||busy||v.seeking||!total)return;
+        pause();t=v.currentTime;paint();shot.setPointerCapture(e.pointerId);
+        const el=document.createElement('div');el.className='chosen';
+        $('Marks').append(el);drag={point:point(e),el};
       };
-      shot.onpointermove=e=>{if(drag&&e.isPrimary)render(rect(e))};
+      shot.onpointermove=e=>{if(drag&&e.isPrimary)place(drag.el,rect(e))};
       shot.onpointerup=e=>{
         if(!drag||!e.isPrimary)return;
-        const box=rect(e);drag=null;
-        if(Math.min(box[2],box[3])>=.005)boxes.push(box);
-        render();
+        const box=rect(e),{el,point:[x,y]}=drag;drag=null;
+        if(Math.min(box[2],box[3])<.005||regions.length>=16){
+          el.remove();
+          const i=regions.findLastIndex(m=>{
+            const [u,w,width,height]=m.box;
+            return !m.el.hidden&&x>=u&&x<=u+width&&y>=w&&y<=w+height;
+          });
+          if(i>=0)select(i);else if(regions.length>=16)tip('В эпизоде уже 16 рамок.');
+          return;
+        }
+        if(t<a||t>=b){el.remove();tip('Для выделения выберите кадр внутри эпизода.');return}
+        const from=clamp(Math.floor(t*10)/10,a,fix(b-.1)),to=Math.min(b,fix(from+2));
+        place(el,box);regions.push({el,box,from,to,sample:t});select(regions.length-1);
       };
-      shot.onpointercancel=()=>{drag=null;render()};
-      $('Undo').onclick=()=>{boxes.pop();render()};
+      shot.onpointercancel=()=>{drag?.el.remove();drag=null};
+      $('Select').onchange=()=>{select(+$('Select').value);seek(active().sample)};
+      $('Undo').onclick=()=>{
+        const [old]=regions.splice(selected,1);old.el.remove();
+        select(Math.min(selected,regions.length-1));
+      };
       $('Cancel').onclick=()=>finish();
       $('Save').onclick=async()=>{
-        busy=true;$('Cancel').disabled=true;render();
+        pause();busy=true;$('Cancel').disabled=true;layout();
         try{
-          await post('/games/episodes',{url,start:+start.value,end:+end.value,at:anchor,boxes});
+          await post('/games/episodes',{url,start:a,end:b,at:regions[0].sample,
+            boxes:regions.map(m=>m.box),windows:regions.map(m=>[m.from,m.sample,m.to])});
           finish();
           const toast=document.createElement('div');toast.className='epToast';
           toast.textContent='✓ Эпизод добавлен в «Игры»';document.body.append(toast);
           setTimeout(()=>toast.remove(),2400);
-        }catch(e){busy=false;$('Cancel').disabled=false;$('Tip').textContent=e.message;render()}
+        }catch(e){busy=false;$('Cancel').disabled=false;layout();tip(e.message)}
       };
     });
   }
