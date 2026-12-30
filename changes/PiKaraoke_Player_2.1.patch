@@ -1,0 +1,1225 @@
+From 6960edeb5a3a8a1d969114c500014444fd72ed75 Mon Sep 17 00:00:00 2001
+From: PiKaraoke Player contributors <player@localhost>
+Date: Wed, 30 Dec 2026 02:54:05 +0200
+Subject: [PATCH] feat(player): integrate seeking, queue navigation and smooth
+ pause
+
+---
+ CREATE_SHORTCUT.cmd                    |   5 +
+ README.md                              |  51 +++++
+ START.cmd                              |  30 +++
+ docs/images/player-panel.png           | Bin 0 -> 7639 bytes
+ pikaraoke/karaoke.py                   |   4 +
+ pikaraoke/lib/playback_controller.py   |  29 ++-
+ pikaraoke/routes/controller.py         |  76 ++++++-
+ pikaraoke/routes/socket_events.py      |   3 +-
+ pikaraoke/static/js/player-controls.js | 109 ++++++++++
+ pikaraoke/static/js/splash.js          | 286 ++++++++++++++++++++-----
+ pikaraoke/templates/base.html          |   1 +
+ pikaraoke/templates/home.html          |  47 +++-
+ pikaraoke/templates/splash.html        |   2 +-
+ pikaraoke/version.py                   |   2 +-
+ pyproject.toml                         |   2 +-
+ run_player.py                          |   9 +
+ tests/unit/test_player_transport.py    |  97 +++++++++
+ uv.lock                                |   2 +-
+ 18 files changed, 697 insertions(+), 58 deletions(-)
+ create mode 100644 CREATE_SHORTCUT.cmd
+ create mode 100644 README.md
+ create mode 100644 START.cmd
+ create mode 100644 docs/images/player-panel.png
+ create mode 100644 pikaraoke/static/js/player-controls.js
+ create mode 100644 run_player.py
+ create mode 100644 tests/unit/test_player_transport.py
+
+diff --git a/CREATE_SHORTCUT.cmd b/CREATE_SHORTCUT.cmd
+new file mode 100644
+index 0000000..13baf70
+--- /dev/null
++++ b/CREATE_SHORTCUT.cmd
+@@ -0,0 +1,5 @@
++@echo off
++setlocal DisableDelayedExpansion
++cd /d "%~dp0"
++powershell.exe -NoProfile -Command "$d=[Environment]::GetFolderPath('DesktopDirectory'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'PiKaraoke Player 2.1.lnk')); $s.TargetPath=(Join-Path $PWD 'START.cmd'); $s.WorkingDirectory=$PWD.Path; $ico=Join-Path $PWD 'pikaraoke\static\icons\logo.ico'; if(Test-Path $ico){$s.IconLocation=$ico}; $s.Save()"
++if errorlevel 1 pause
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..34b8f93
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,51 @@
++# PiKaraoke Player 2.1
++
++Версия для Windows с перемоткой, управлением очередью и плавной паузой.
++Основана на [PiKaraoke 1.23.0](https://github.com/vicwomg/pikaraoke/releases/tag/1.23.0) Vic Wong и участников проекта.
++Изменения от 30 декабря 2026 года. Это самостоятельная модификация. Все доработки уже входят в исходный код.
++
++![Шкала времени и кнопки управления](docs/images/player-panel.png)
++
++## Запуск на Windows
++
++1. Закройте запущенный сервер PiKaraoke. Распакуйте архив целиком в отдельную папку, например `C:\Tools\PiKaraokePlayer`.
++2. Дважды щёлкните по **START.cmd**. Оставьте окно программы открытым. Если браузер не открылся, перейдите по адресу из окна запуска.
++3. Чтобы добавить отдельный ярлык **PiKaraoke Player 2.1** на рабочий стол, запустите **CREATE_SHORTCUT.cmd**. После переноса папки создайте ярлык заново.
++
++Если PiKaraoke 1.23.0 уже установлен через uv, программа использует его окружение для зависимостей. Исходники берутся из текущей папки. Иначе uv создаст окружение в `.venv` по файлу `uv.lock`. Для первой загрузки зависимостей нужен интернет.
++
++Установленные файлы старой версии сохраняются. Обе версии могут использовать общие настройки, базу и папку с песнями. Не запускайте их одновременно. Если открылась старая панель, нажмите **Ctrl + F5**. Чтобы вернуться к прежней версии, остановите сервер сочетанием **Ctrl + C** и воспользуйтесь старым ярлыком.
++
++## Если это первая установка
++
++Понадобятся современный браузер и FFmpeg. Для запуска используется uv, а для работы с YouTube также нужен Deno. Отсутствующие компоненты можно установить через обычное окно PowerShell под своей учётной записью.
++
++```powershell
++winget install --id astral-sh.uv -e
++winget install --id Gyan.FFmpeg -e
++winget install --id DenoLand.Deno -e
++winget install --id Microsoft.VCRedist.2015+.x64 -e
++```
++
++Закройте PowerShell и откройте **START.cmd**. Для общей сети задайте пароль администратора в настройках PiKaraoke. При включённой защите войдите на пульте как администратор PiKaraoke.
++
++## Управление
++
++На экране караоке пошевелите мышью или коснитесь экрана. На телефоне откройте страницу текущей песни.
++
++| Действие | Управление |
++| --- | --- |
++| Перейти к нужной строчке | Перетащите бегунок на шкале времени. Если фрагмент ещё загружается, плеер подождёт. |
++| Перемотать на 10 секунд | Кнопки −10 и +10 или стрелки влево и вправо на экране караоке |
++| Перемотать на 30 секунд | Shift и стрелка влево или вправо |
++| Поставить на паузу или продолжить | Центральная кнопка или пробел. Громкость плавно меняется примерно за секунду. |
++| Вернуться к предыдущей песне | Левая кнопка. Текущая песня вернётся в начало очереди с именем исполнителя и тональностью. |
++| Перейти к следующей песне | Правая кнопка. Если очередь пуста, кнопка недоступна. |
++
++История хранит до 100 выступлений в памяти до закрытия сервера. При возврате песня начинается сначала. Если фрагмент ещё не готов, дождитесь загрузки и повторите перемотку.
++
++## Для разработчиков
++
++База — `vicwomg/pikaraoke`, тег `1.23.0`. Версия пакета — `1.23.0+player.2.1`. Проверка из корня проекта — `uv run --frozen --python 3.12 python -m pytest -q tests`. Тесты управления находятся в `tests/unit/test_player_transport.py`.
++
++[Исходная документация](docs/README.md) · [Лицензия GNU GPL v3](docs/LICENSE)
+diff --git a/START.cmd b/START.cmd
+new file mode 100644
+index 0000000..67051ec
+--- /dev/null
++++ b/START.cmd
+@@ -0,0 +1,30 @@
++@echo off
++setlocal DisableDelayedExpansion
++chcp 65001 >nul
++cd /d "%~dp0"
++where uv >nul 2>&1 || goto missing
++where ffmpeg >nul 2>&1 || goto missing
++if not exist "pikaraoke\app.py" goto incomplete
++set "TOOLS="
++for /f "usebackq delims=" %%D in (`uv tool dir`) do set "TOOLS=%%D"
++if not defined TOOLS goto fresh
++set "PY=%TOOLS%\pikaraoke\Scripts\python.exe"
++if not exist "%PY%" goto fresh
++"%PY%" -I -c "from importlib.metadata import version; import sys; sys.exit(version('pikaraoke')!='1.23.0')"
++if errorlevel 1 goto fresh
++set "PATH=%TOOLS%\pikaraoke\Scripts;%PATH%"
++"%PY%" -I run_player.py --skip-ytdl-upgrade
++if errorlevel 1 goto failed
++exit /b 0
++:fresh
++uv run --frozen --no-dev --python 3.12 python -I run_player.py --skip-ytdl-upgrade
++if errorlevel 1 goto failed
++exit /b 0
++:missing
++echo Install uv and FFmpeg. See README.md for steps.
++goto failed
++:incomplete
++echo Extract the entire repository before starting.
++:failed
++pause
++exit /b 1
+diff --git a/docs/images/player-panel.png b/docs/images/player-panel.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c55cf8a2a01ed29533f7e2b17c3fcdd9f7c119d3
+GIT binary patch
+literal 7639
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/pikaraoke/karaoke.py b/pikaraoke/karaoke.py
+index ad96265..ebd31c5 100644
+--- a/pikaraoke/karaoke.py
++++ b/pikaraoke/karaoke.py
+@@ -688,6 +688,10 @@ class Karaoke:
+         self.running = True
+         while self.running:
+             try:
++                # Do not let a zero-delay start race teardown of the old stream.
++                if self.playback_controller.pk_closing:
++                    self.handle_run_loop()
++                    continue
+                 # Clean up if playback ended but state wasn't reset
+                 if (
+                     not self.playback_controller.is_playing
+diff --git a/pikaraoke/lib/playback_controller.py b/pikaraoke/lib/playback_controller.py
+index 414fccc..7224eff 100644
+--- a/pikaraoke/lib/playback_controller.py
++++ b/pikaraoke/lib/playback_controller.py
+@@ -64,6 +64,10 @@ class PlaybackController:
+             streaming_format: Video streaming format ('hls' or 'mp4').
+             base_path: URL path prefix when PiKaraoke is hosted under a subpath.
+         """
++        self.pk_back = []
++        self.pk_ready = None
++        self.pk_returning = False
++        self.pk_closing = False
+         self.preferences = preferences
+         self.events = events
+         self.filename_from_path = filename_from_path
+@@ -127,6 +131,7 @@ class PlaybackController:
+             self.end_song(reason="timeout")
+             return PlaybackResult(success=False, error=error_msg)
+ 
++        self.pk_ready = self.now_playing_url
+         logging.debug("Stream is playing")
+         return result
+ 
+@@ -145,11 +150,32 @@ class PlaybackController:
+         Called by Flask route when client connects to stream.
+         Idempotent - safe to call multiple times.
+         """
+-        if not self.is_playing:
++        if (self.now_playing_url or self.now_playing) and not self.pk_closing and not self.is_playing:
+             logging.info(f"Song starting: {self.now_playing}")
+             self.is_playing = True
+ 
++    def pk_item(self) -> dict:
++        """Keep singer and key when moving back through a performance."""
++        return {"file": self.now_playing_filename, "user": self.now_playing_user,
++                "title": self.now_playing, "semitones": self.now_playing_transpose}
++
+     def end_song(self, reason: str | None = None) -> None:
++        """Keep completed performances available without racing stream cleanup."""
++        if self.pk_closing:
++            return
++        self.pk_closing = True
++        try:
++            if (self.is_playing and self.now_playing_filename and reason in ("complete", "skip")
++                    and not self.pk_returning):
++                self.pk_back.append(self.pk_item())
++                del self.pk_back[:-100]
++            self.pk_ready = None
++            self._pk_finish(reason)
++        finally:
++            self.pk_returning = False
++            self.pk_closing = False
++
++    def _pk_finish(self, reason: str | None = None) -> None:
+         """End the current song and clean up resources.
+ 
+         Args:
+@@ -229,6 +255,7 @@ class PlaybackController:
+             "now_playing_url": self.now_playing_url,
+             "now_playing_subtitle_url": self.now_playing_subtitle_url,
+             "now_playing_position": self.now_playing_position,
++            "pk_has_previous": bool(self.pk_back),
+             "is_paused": self.is_paused,
+         }
+ 
+diff --git a/pikaraoke/routes/controller.py b/pikaraoke/routes/controller.py
+index f6468fb..0ce2348 100644
+--- a/pikaraoke/routes/controller.py
++++ b/pikaraoke/routes/controller.py
+@@ -1,10 +1,13 @@
+ """Playback control routes for skip, pause, volume, and transpose."""
+ 
++import math
++import os
++
+ import flask_babel
+ from flask import redirect, request, url_for
+ from flask_smorest import Blueprint
+ 
+-from pikaraoke.lib.current_app import broadcast_event, get_karaoke_instance
++from pikaraoke.lib.current_app import broadcast_event, get_karaoke_instance, is_admin
+ 
+ _ = flask_babel.gettext
+ 
+@@ -76,3 +79,74 @@ def vol_down():
+     broadcast_event("volume", "down")
+     k.vol_down()
+     return redirect(url_for("home.home"))
++
++
++@controller_bp.route("/pk_seek", methods=["POST"])
++def pk_seek():
++    """Seek within the current performance, with the same admin gate as the panel."""
++    if not is_admin():
++        return "", 403
++    if not request.is_json or request.content_length is None or request.content_length > 4096:
++        return "", 400
++    body = request.get_json(silent=True)
++    if not isinstance(body, dict):
++        return "", 400
++    pc = get_karaoke_instance().playback_controller
++    url = pc.now_playing_url
++    if not url or body.get("url") != url:
++        return "", 409
++    if set(body) == {"url", "delta"} and body["delta"] in (-10, 10):
++        cmd = {"delta": body["delta"]}
++    elif set(body) == {"url", "at"}:
++        t = body["at"]
++        if type(t) not in (int, float) or not 0 <= t <= 86400 or not math.isfinite(t):
++            return "", 400
++        cmd = {"at": t}
++    else:
++        return "", 400
++    broadcast_event("pk_seek", {"url": url, **cmd})
++    return "", 204
++
++
++@controller_bp.route("/pk_transport", methods=["POST"])
++def pk_transport():
++    """Handle a single command scoped to the exact stream shown to the user."""
++    if not is_admin():
++        return "", 403
++    if not request.is_json or not request.content_length or request.content_length > 4096:
++        return "", 400
++    data = request.get_json(silent=True)
++    if not isinstance(data, dict) or set(data) != {"url", "action"}:
++        return "", 400
++    action = data["action"]
++    if action not in ("previous", "next", "pause", "play"):
++        return "", 400
++    k = get_karaoke_instance()
++    pc = k.playback_controller
++    with k._playback_lock:
++        if (not pc.is_playing or not pc.now_playing_url or pc.now_playing_url != data["url"]
++                or pc.pk_closing or pc.pk_ready != pc.now_playing_url):
++            return "", 409
++        if action in ("play", "pause"):
++            if pc.is_paused != (action == "pause"):
++                broadcast_event(action)
++                pc.pause()
++            return "", 204
++        queue = k.queue_manager.queue
++        if action == "next" and not queue:
++            return "", 412
++        if action == "previous":
++            while pc.pk_back and not os.path.isfile(pc.pk_back[-1]["file"]):
++                pc.pk_back.pop()
++            if not pc.pk_back:
++                k.update_now_playing_socket()
++                return "", 412
++            # Preserve the interrupted performance and every pending request.
++            # Next after Back returns to the interrupted song, keeping singer/key.
++            queue[:0] = [pc.pk_back.pop(), pc.pk_item()]
++            pc.pk_returning = True
++        broadcast_event("skip", "user command")
++        pc.skip(log_action=False)
++        if action == "previous":
++            k.events.emit("queue_update")
++    return "", 204
+diff --git a/pikaraoke/routes/socket_events.py b/pikaraoke/routes/socket_events.py
+index 89e22e0..eb6f525 100644
+--- a/pikaraoke/routes/socket_events.py
++++ b/pikaraoke/routes/socket_events.py
+@@ -26,7 +26,8 @@ def setup_socket_events(socketio):
+             reason: Reason for ending the song (e.g., 'complete', 'error').
+         """
+         k = get_karaoke_instance()
+-        k.playback_controller.end_song(reason)
++        if k.playback_controller.now_playing_url:
++            k.playback_controller.end_song(reason)
+ 
+     @socketio.on("start_song")
+     def start_song() -> None:
+diff --git a/pikaraoke/static/js/player-controls.js b/pikaraoke/static/js/player-controls.js
+new file mode 100644
+index 0000000..2911388
+--- /dev/null
++++ b/pikaraoke/static/js/player-controls.js
+@@ -0,0 +1,109 @@
++// Shared by the full-screen player and the "Now playing" remote.
++function pkSeekBar(root,send,notice) {
++  const paths={
++    previous:'M4 5h2.5v14H4z M20 5v14L8 12z',
++    next:'M17.5 5H20v14h-2.5z M4 5l12 7-12 7z',
++    pause:'M5 4h5v16H5z M14 4h5v16h-5z',
++    play:'M6 3v18l15-9z'
++  };
++  const icon=k=>'<svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="'+paths[k]+'"/></svg>';
++  root.innerHTML=`
++    <div style="color:#effafa;font:500 14px/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums;user-select:none">
++      <div style="display:flex;align-items:center;gap:12px">
++        <span>0:00</span>
++        <input type="range" aria-label="Перемотка песни" min="0" step="0.1" value="0" style="flex:1;width:0;min-width:36px;height:30px;margin:0;cursor:pointer;accent-color:#44e0bc;touch-action:pan-y">
++        <span>0:00</span>
++      </div>
++      <div style="display:flex;align-items:center;justify-content:space-between;max-width:328px;margin:4px auto 1px;gap:3px">
++        <button data-pk="previous" type="button"></button>
++        <button data-pk="back" type="button">−10 с</button>
++        <button data-pk="toggle" type="button"></button>
++        <button data-pk="forward" type="button">+10 с</button>
++        <button data-pk="next" type="button"></button>
++      </div>
++    </div>`;
++  const [prev,back,toggle,forward,next]=root.querySelectorAll('button');
++  const [current,end]=root.querySelectorAll('span');
++  const slider=root.querySelector('input');
++  const time=n=>Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');
++  let dragging=false,stream=null,last=0,total=0,paused=false,busy=false;
++  let canPrev=false,canNext=false;
++  function label(btn,t){btn.title=t;btn.setAttribute('aria-label',t);}
++  for(const btn of [prev,back,toggle,forward,next]){
++    btn.style.cssText='display:grid;place-items:center;font:650 14px system-ui;white-space:nowrap;color:#e6f6f7;background:#203640;border:1px solid #35515b;border-radius:12px;height:42px;padding:0;min-width:0;width:44px;cursor:pointer;touch-action:manipulation';
++    btn.onpointerdown=()=>btn.style.transform='scale(.94)';
++    btn.onpointerup=btn.onpointerleave=btn.onpointercancel=()=>btn.style.transform='';
++  }
++  Object.assign(toggle.style,{width:'48px',height:'48px',borderRadius:'50%',background:'#55e6c1',color:'#082224',border:'0'});
++  for(const [button,delta] of [[back,-10],[forward,10]]){
++    button.style.width='60px';button.style.color='#7bf0d1';
++    label(button,delta<0?'Назад на 10 секунд':'Вперёд на 10 секунд');
++    button.onclick=()=>{if(stream) send({delta},stream);};
++  }
++  prev.innerHTML=icon('previous');next.innerHTML=icon('next');
++  label(prev,'Предыдущая песня');label(next,'Следующая песня');
++  function enable(){
++    for(const [btn,ok] of [[prev,canPrev],[next,canNext],[toggle,true],[back,true],[forward,true]]){
++      btn.disabled=busy||!stream||!ok;
++      btn.style.opacity=btn.disabled?'.36':'1';
++      btn.style.cursor=btn.disabled?'default':'pointer';
++    }
++    slider.disabled=busy||!stream||!total;
++  }
++  async function transport(action){
++    if(busy||!stream) return;
++    const url=stream;
++    busy=true;enable();
++    try{
++      const res=await fetch(window.pikaraokeConfig.basePath+'/pk_transport',{
++        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,action})
++      });
++      if(stream!==url)return;
++      if(!res.ok) notice(res.status===403?'Войдите на пульте как администратор PiKaraoke':
++        res.status===412?'Нет доступной песни в этом направлении':'Песня меняется. Подождите немного.');
++    }catch{notice('Нет связи с PiKaraoke');}
++    finally{if(stream===url){busy=false;enable();}}
++  }
++  prev.onclick=()=>transport('previous');
++  next.onclick=()=>transport('next');
++  toggle.onclick=()=>transport(paused?'play':'pause');
++  function display(n){
++    slider.value=n;current.textContent=time(n);
++    slider.setAttribute('aria-valuetext',time(n));
++  }
++  slider.oninput=()=>{dragging=true;display(+slider.value);};
++  slider.onchange=()=>{
++    const commit=dragging && stream;
++    dragging=false;
++    if(commit)send({at:+slider.value},stream);
++  };
++  function release(){dragging=false;display(last);}
++  slider.onpointercancel=slider.onblur=release;
++  slider.onpointerup=()=>setTimeout(()=>{if(dragging)release();},100);
++  return {
++    get dragging(){return dragging;},
++    toggle:()=>toggle.click(),
++    update(url,pos,duration,np){
++      if(stream!==url){dragging=false;busy=false;stream=url;last=0;}
++      if(np){
++        canPrev=!!np.pk_has_previous;canNext=!!np.up_next;
++        paused=!!np.is_paused;
++        const key=paused?'play':'pause';
++        if(toggle.dataset.mode!==key){
++          toggle.innerHTML=icon(key);toggle.dataset.mode=key;
++          label(toggle,paused?'Продолжить':'Пауза');
++        }
++        if(np.up_next)next.title='Следующая песня · '+np.up_next;
++        else next.title='Дальше очередь пуста';
++      }
++      total=Number.isFinite(+duration)&&duration>0?+duration:0;
++      last=Math.max(0,Number(pos)||0);
++      if(!dragging){
++        enable();
++        slider.max=total||Math.max(last,1);
++        end.textContent=total?time(total):'–:––';
++        display(last);
++      }
++    }
++  };
++}
+diff --git a/pikaraoke/static/js/splash.js b/pikaraoke/static/js/splash.js
+index 80233d3..9a697b1 100644
+--- a/pikaraoke/static/js/splash.js
++++ b/pikaraoke/static/js/splash.js
+@@ -104,11 +104,15 @@ const hideVideo = () => {
+ }
+ 
+ const endSong = async (reason = null, showScore = false) => {
++  const finishingUrl = currentVideoUrl;
++  if (!finishingUrl) return;
+   if (showScore && !PikaraokeConfig.disableScore) {
+     isScoreShown = true;
+     await startScore(withBasePath("/static/"));
+     isScoreShown = false;
+   }
++  if (currentVideoUrl !== finishingUrl) return;
++  pkFade.reset(getVideoPlayer());
+   currentVideoUrl = null;
+   if (hlsInstance) {
+     hlsInstance.destroy();
+@@ -116,7 +120,7 @@ const endSong = async (reason = null, showScore = false) => {
+   }
+   const video = getVideoPlayer();
+   video.pause();
+-  $("#video-source").attr("src", "");
++  $("#video-source").removeAttr("src");
+   video.load();
+   hideVideo();
+   if (isMaster) {
+@@ -270,6 +274,7 @@ const renderSessionName = () => {
+ 
+ const handleNowPlayingUpdate = (np) => {
+   nowPlaying = np;
++  getVideoPlayer()?.pkRefresh?.();
+   if (np.session_name !== sessionName) {
+     sessionName = np.session_name;
+     renderSessionName();
+@@ -334,9 +339,11 @@ const handleNowPlayingUpdate = (np) => {
+   }
+ 
+   if (np.now_playing_url && np.now_playing_url !== currentVideoUrl) {
++    pkFade.reset(video);
+     currentVideoUrl = np.now_playing_url;
++    video.pkBegin?.(currentVideoUrl);
+     const streamUrl = np.now_playing_url;
+-    $("#video-source").attr("src", "");
++    $("#video-source").removeAttr("src");
+     video.load();
+     $("#video-source").attr("src", streamUrl);
+ 
+@@ -353,7 +360,7 @@ const handleNowPlayingUpdate = (np) => {
+     }
+ 
+     video.load();
+-    if (volume !== np.volume) {
++    if (Number.isFinite(np.volume)) {
+       volume = np.volume;
+       video.volume = volume;
+     }
+@@ -371,7 +378,10 @@ const handleNowPlayingUpdate = (np) => {
+     video.play().catch(err => {
+       console.error('Play failed:', err);
+       // Retry once if it was an autoplay block
+-      setTimeout(() => video.play(), 1000);
++      setTimeout(() => {
++        if (currentVideoUrl === streamUrl && !nowPlaying.is_paused && !video.ended)
++          video.play().catch(() => {});
++      }, 1000);
+     });
+ 
+     if (np.now_playing_position && isMediaPlaying(video)) {
+@@ -382,7 +392,11 @@ const handleNowPlayingUpdate = (np) => {
+     }
+ 
+     setTimeout(() => {
+-      if (!isMediaPlaying(video) && !video.paused) {
++      // A seek can briefly lower readyState even though playback already started.
++      // A timer from the previous track must never decide the fate of this one.
++      if (currentVideoUrl !== streamUrl || nowPlaying.now_playing_url !== streamUrl ||
++          video.pkStartedFor === streamUrl || video.ended || video.seeking) return;
++      if (!isMediaPlaying(video) && !video.paused && !nowPlaying.is_paused) {
+         endSong("failed to start");
+       }
+     }, playbackStartTimeout);
+@@ -454,10 +468,15 @@ const setupVideoPlayer = () => {
+   video.addEventListener("play", () => {
+     $("#video-container").show();
+     if (isMaster) {
+-      setTimeout(() => { socket.emit("start_song") }, 1200);
++      const started = currentVideoUrl;
++      setTimeout(() => {
++        if (started && started === currentVideoUrl && started === nowPlaying.now_playing_url &&
++            isMaster && !video.ended && socket.connected) socket.emit("start_song");
++      }, 1200);
+     }
+   });
+ 
++  pkSeekPlayer(video);
+   // Master reports playback position to server
+   setInterval(() => {
+     if (isMaster && isMediaPlaying(video)) {
+@@ -465,10 +484,13 @@ const setupVideoPlayer = () => {
+     }
+   }, 1000);
+ 
+-  video.addEventListener("ended", () => { endSong("complete", true); });
++  video.addEventListener("ended", () => {
++    if (video.ended && !video.seeking && currentVideoUrl && currentVideoUrl === nowPlaying.now_playing_url)
++      endSong("complete", true);
++  });
+   video.addEventListener("timeupdate", (e) => { $("#current").text(formatTime(video.currentTime)); });
+   $("#video source")[0].addEventListener("error", (e) => {
+-    if (isMediaPlaying(video)) {
++    if (video.error && !video.seeking && isMediaPlaying(video)) {
+       endSong("error while playing");
+     }
+   });
+@@ -573,7 +595,73 @@ const applyPreferencesReset = (defaults) => {
+   Object.entries(defaults).forEach(([key, value]) => applyPreferenceUpdate({ key, value }));
+ };
+ 
++// PiKaraoke 1.23.0 • pause, resume and volume handling
++// Keep the chosen volume independent from the temporary animation level.
++const pkFade = (() => {
++  const f = {gain:1};
++  let generation=0, mode='idle', level=1;
++  const clamp = x => Math.min(1,Math.max(0,x));
++  function stop(){
++    generation++;
++    $(f).stop(true,false);
++    mode='idle';
++  }
++  function reset(video){
++    const changing=mode!=='idle';
++    stop();
++    f.gain=1;
++    if(changing && video) video.volume=level;
++  }
++  function setVolume(val){
++    const video=getVideoPlayer();
++    const requested=mode==='idle'?video.volume:level;
++    const n=val==='up'?requested+.1:val==='down'?requested-.1:Number(val);
++    if(!Number.isFinite(n)) return;
++    level=clamp(n);
++    video.volume=level*f.gain;
++  }
++  function change(pausing){
++    const video=getVideoPlayer(), url=currentVideoUrl;
++    const direction=pausing?'out':'in';
++    if(!url || !video || video.ended || mode===direction)return;
++    if(mode==='idle'){
++      if(pausing===video.paused)return;
++      level=video.volume;
++      f.gain=video.paused?0:1;
++    }
++    stop();
++    mode=direction;
++    const id=generation;
++    const live=()=>generation===id && currentVideoUrl===url;
++    function animate(){
++      if(!live())return;
++      $(f).animate({gain:pausing?0:1},{
++        duration:1000, easing:'swing',
++        step(gain){if(live())video.volume=clamp(level*gain);},
++        complete(){
++          if(!live())return;
++          if(pausing){
++            video.pause();
++            if(isMaster && socket.connected)socket.emit('playback_position',video.currentTime);
++          }
++          reset(video);
++        }
++      });
++    }
++    if(!pausing && video.paused){
++      f.gain=0;
++      video.volume=0;
++      // Do not spend the fade-in waiting for media to buffer.
++      video.play().then(animate).catch(()=>{
++        if(live())reset(video);
++      });
++    }else animate();
++  }
++  return {reset,setVolume,change};
++})();
++
+ const setupSocketEvents = () => {
++  socket.on('pk_seek', cmd => getVideoPlayer()?.pkSeekJump?.(cmd, cmd.url));
+   socket.on('connect', () => {
+     console.log('Socket connected');
+     socket.emit("register_splash");
+@@ -590,53 +678,26 @@ const setupSocketEvents = () => {
+     console.warn('Socket disconnected:', reason);
+     flashNotification(PikaraokeConfig.translations.socketConnectionLost, "is-danger");
+   });
+-  socket.on('pause', () => {
+-    const video = getVideoPlayer();
+-    const currVolume = video.volume;
+-    if (!video.paused) {
+-      $(video).animate({ volume: 0 }, 1000, () => {
+-        video.pause();
+-        video.volume = currVolume;
+-      });
+-    }
+-  });
+-  socket.on('play', () => {
+-    const video = getVideoPlayer();
+-    const currVolume = video.volume;
+-    if (video.paused) {
+-      video.play();
+-      video.volume = 0;
+-      $(video).animate({ volume: currVolume }, 1000);
+-    }
+-  });
+-  socket.on('skip', (reason) => {
+-    const video = getVideoPlayer();
+-    const currVolume = video.volume;
+-    if (isMediaPlaying(video)) {
+-      $(video).animate({ volume: 0 }, 1000, () => {
+-        video.pause();
+-        video.volume = currVolume;
+-        hideVideo();
+-      });
+-    } else {
+-      video.pause();
+-      hideVideo();
+-    }
+-  });
+-  socket.on('volume', (val) => {
++  socket.on('pause', () => pkFade.change(true));
++  socket.on('play', () => pkFade.change(false));
++  socket.on('skip', () => {
++    // Cancel pending work now, without sending a second end_song to the server.
+     const video = getVideoPlayer();
+-    if (val === "up") {
+-      video.volume = Math.min(1, video.volume + 0.1);
+-    } else if (val === "down") {
+-      video.volume = Math.max(0, video.volume - 0.1);
+-    } else {
+-      video.volume = val;
+-    }
++    currentVideoUrl = null;
++    video.pkBegin?.(null);
++    video.pause();
++    pkFade.reset(video);
++    if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
++    video.removeAttribute('src');
++    $("#video-source").removeAttr('src');
++    video.load();
++    hideVideo();
+   });
++  socket.on('volume', val => pkFade.setVolume(val));
+   socket.on('restart', () => {
+     const video = getVideoPlayer();
+     video.currentTime = 0;
+-    if (video.paused) video.play();
++    pkFade.change(false);
+   });
+   socket.on("notification", (data) => {
+     const notification = data.split("::");
+@@ -735,3 +796,128 @@ if (socket.connected) {
+   console.log('Socket already connected, registering splash...');
+   socket.emit("register_splash");
+ }
++
++
++function pkSeekPlayer(video) {
++  const panel=document.createElement('div');
++  panel.id='pk-seek-player';
++  panel.style.cssText='display:none;position:fixed;bottom:4%;left:50%;transform:translateX(-50%);width:min(640px,96vw);box-sizing:border-box;padding:6px 16px 12px;background:rgba(9,17,25,.95);border:1px solid #3d555b;border-radius:18px;box-shadow:0 6px 36px #0007;z-index:99999';
++  document.body.appendChild(panel);
++  const status=document.createElement('div');
++  status.setAttribute('role','status');
++  status.style.cssText='font:14px system-ui;color:#fee19a;text-align:center';
++  const bar=pkSeekBar(panel,jump,note);
++  panel.appendChild(status);
++  let hideTimer,msgTimer,retry,pending=null;
++  const nextLabel=document.getElementById('up-next');
++  function visibility(open){
++    panel.style.display=open?'block':'none';
++    if(!nextLabel)return;
++    if(!open){nextLabel.style.visibility='';return;}
++    const box=panel.getBoundingClientRect(),label=nextLabel.getBoundingClientRect();
++    nextLabel.style.visibility=label.left<box.right && label.bottom>box.top?'hidden':'';
++  }
++  function duration(){
++    const d=Number(nowPlaying.now_playing_duration);
++    return d>0?d:(Number.isFinite(video.duration)?video.duration:0);
++  }
++  function live(url){return !!url && url===currentVideoUrl && url===nowPlaying.now_playing_url && !video.ended;}
++  function active(){return live(currentVideoUrl)&&video.readyState>=1&&!showMenu;}
++  function refresh(){
++    if(!active()){visibility(false);return;}
++    bar.update(currentVideoUrl,pending?.goal??video.currentTime,duration(),nowPlaying);
++  }
++  function hide(){
++    if(bar.dragging){hideTimer=setTimeout(hide,500);return;}
++    visibility(false);
++  }
++  function show(){
++    refresh();
++    if(!active())return;
++    visibility(true);
++    clearTimeout(hideTimer);
++    hideTimer=setTimeout(hide,3200);
++  }
++  function note(text){
++    clearTimeout(msgTimer);
++    status.textContent=text;
++    if(text)msgTimer=setTimeout(()=>status.textContent='',2900);
++  }
++  function cancel(){
++    clearTimeout(retry);pending=null;
++  }
++  video.pkBegin=url=>{
++    cancel();note('');video.pkStartedFor=null;
++    bar.update(url,0,0,nowPlaying);
++    visibility(false);
++  };
++  video.pkRefresh=refresh;
++  function apply(){
++    const req=pending;
++    if(!req || !live(req.url)){cancel();return;}
++    const ranges=video.seekable;
++    const limit=ranges.length?ranges.end(ranges.length-1):0;
++    const full=Number(nowPlaying.now_playing_duration);
++    const partial=full>0 && limit<full-0.65;
++    // The end of an EVENT playlist grows while FFmpeg writes it.
++    // Never clamp a forward request onto the temporary end of the playlist.
++    const safe=partial?Math.max(0,limit-1.5):Math.max(0,limit-.5);
++    if(video.pkStartedFor===req.url && ranges.length && !video.seeking && video.readyState>=2 &&
++       (!partial||req.goal<=safe) && (full>0||req.goal<=limit)){
++      const goal=Math.min(req.goal,safe);
++      for(let i=0;i<ranges.length;i++){
++        const start=ranges.start(i),stop=ranges.end(i);
++        if(goal>=start-.15 && goal<stop){
++          cancel();note('');
++          try{video.currentTime=Math.max(start,goal);}
++          catch{note('Не удалось перейти к выбранному месту');}
++          return;
++        }
++      }
++    }
++    if(performance.now()>=req.until){
++      cancel();refresh();show();note('Фрагмент пока недоступен. Повторите позже.');
++      return;
++    }
++    if(!status.textContent)note('Ждём фрагмент '+formatTime(req.goal)+'…');
++    retry=setTimeout(apply,180);
++  }
++  function jump(cmd,url){
++    if(!live(url))return;
++    const target=cmd.at??((pending?.goal??video.currentTime)+cmd.delta);
++    if(!Number.isFinite(target))return;
++    const d=Number(nowPlaying.now_playing_duration);
++    const goal=Math.max(0,d>0?Math.min(target,d-.8):target);
++    cancel();
++    pending={url,goal,until:performance.now()+8500};
++    show();
++    retry=setTimeout(apply,110);
++  }
++  video.addEventListener('playing',()=>{
++    if(live(currentVideoUrl))video.pkStartedFor=currentVideoUrl;
++    refresh();
++  });
++  video.addEventListener('timeupdate',refresh);
++  video.addEventListener('emptied',hide);
++  video.addEventListener('seeked',()=>{
++    refresh();
++    if(isMaster && live(currentVideoUrl) && socket.connected)
++      socket.emit('playback_position',video.currentTime);
++  });
++  document.addEventListener('pointermove',show);
++  document.addEventListener('pointerdown',show);
++  document.addEventListener('keydown',e=>{
++    if(!isMaster||!active()||e.ctrlKey||e.altKey||e.metaKey||e.target.isContentEditable||
++       (e.target.matches?.('input,textarea,select,button,a')&&!panel.contains(e.target)))return;
++    if(e.code==='Space'){
++      e.preventDefault();
++      if(!e.repeat){show();bar.toggle();}
++      return;
++    }
++    if(e.key!=='ArrowLeft' && e.key!=='ArrowRight')return;
++    e.preventDefault();
++    if(e.target===panel.querySelector('input'))e.target.blur();
++    jump({delta:(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?30:10)},currentVideoUrl);
++  });
++  video.pkSeekJump=jump;
++}
+diff --git a/pikaraoke/templates/base.html b/pikaraoke/templates/base.html
+index 5a3fbd5..f007f63 100644
+--- a/pikaraoke/templates/base.html
++++ b/pikaraoke/templates/base.html
+@@ -335,6 +335,7 @@
+ 
+     });
+   </script>
++  <script src="{{ url_for('static', filename='js/player-controls.js', v='2.1') }}"></script>
+   {% block scripts %}
+   {% endblock %}
+ </head>
+diff --git a/pikaraoke/templates/home.html b/pikaraoke/templates/home.html
+index a790e05..427e4b5 100644
+--- a/pikaraoke/templates/home.html
++++ b/pikaraoke/templates/home.html
+@@ -14,7 +14,51 @@
+ 		});
+ 	}
+ 
+-	function handleNowPlaying(np) {
++
++function pkSeekRemote(np) {
++  const root = document.getElementById('pk-seek-remote');
++  if (!root) return;
++  if(!root.pkBar) {
++    root.pkBar = pkSeekBar(root,async (cmd,url) => {
++      try {
++        const resp = await fetch(window.pikaraokeConfig.basePath + '/pk_seek', {
++          method:'POST',headers:{'Content-Type':'application/json'},
++          body:JSON.stringify({...cmd,url})
++        });
++        if (!resp.ok) throw Error();
++      } catch { showNotification('Перемотка недоступна. Обновите страницу и проверьте права управления.', 'is-warning'); }
++    },text=>showNotification(text,'is-warning'));
++    // Keep the original restart and stop controls. The centre button replaces pause.
++    const duplicate=document.getElementById('pause-resume')?.closest('a');
++    if(duplicate) duplicate.style.display='none';
++    // Make the built-in restart / stop pair distinct from song navigation.
++    const restart=document.getElementById('restart'),stop=document.getElementById('skip');
++    if(restart && stop){
++      restart.innerHTML='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M4 4v6h6M4 10a8.2 8.2 0 1 1 1 7"/></svg>';
++      stop.innerHTML='<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>';
++      for(const btn of [restart,stop]){
++        btn.setAttribute('aria-label',btn.title);
++        btn.style.cssText='display:inline-grid;place-items:center;width:38px;height:40px;vertical-align:middle';
++      }
++      Object.assign(restart.parentElement.style,{display:'flex',gap:'8px',fontSize:'0'});
++    }
++  }
++  root.pkUrl=np.now_playing_url;
++  root.pkDuration=np.now_playing_duration;
++  root.pkBar.update(root.pkUrl,np.now_playing_position,root.pkDuration,np);
++  if (window.pkSeekSocket!==window.socket) {
++    if(window.pkSeekSocket) window.pkSeekSocket.off('playback_position',window.pkSeekPosition);
++    window.pkSeekSocket=window.socket;
++    window.pkSeekPosition=pos=>{
++      const el=document.getElementById('pk-seek-remote');
++      if(el?.pkBar && el.pkUrl) el.pkBar.update(el.pkUrl,pos,el.pkDuration);
++    };
++    window.socket.on('playback_position',window.pkSeekPosition);
++  }
++}
++
++function handleNowPlaying(np) {
++        pkSeekRemote(np);
+ 		console.log(np);
+ 		if (np.now_playing) {
+ 			var nowPlayingHtml = `<p style="margin-bottom: 5px">${np.now_playing}</p>
+@@ -251,6 +295,7 @@
+ <div class="has-background-black-bis box control-box" style="max-width: 500px; display: none">
+ 	{# MSG: Title of the box with controls such as pause and skip. #}
+ 	<h4>{% trans %}Player Control{% endtrans %}</h4>
++    <div id="pk-seek-remote" style="margin:10px 0 14px"></div>
+ 	<div class="is-size-3" style="display: flex; justify-content: space-between">
+ 		<div class="is-size-3">
+ 			{# MSG: Title attribute on the button to restart the current song. #}
+diff --git a/pikaraoke/templates/splash.html b/pikaraoke/templates/splash.html
+index 235b379..1bfd728 100644
+--- a/pikaraoke/templates/splash.html
++++ b/pikaraoke/templates/splash.html
+@@ -27,7 +27,7 @@
+     scorePhrasesUrl: "{{ url_for('splash.get_score_phrases') }}",
+   };
+ </script>
+-<script src="{{ url_for('static', filename='js/splash.js') }}"></script>
++<script src="{{ url_for('static', filename='js/splash.js', pkseek='2.1') }}"></script>
+ {% endblock %} {% block body %}
+ <div id="top-container" class="overlay">
+ <i class="icon icon-mic-1 is-invisible" style="position: absolute" title="Current singer"></i>
+diff --git a/pikaraoke/version.py b/pikaraoke/version.py
+index 1ff39cd..b50d579 100644
+--- a/pikaraoke/version.py
++++ b/pikaraoke/version.py
+@@ -1 +1 @@
+-__version__ = "1.23.0"  # {x-release-please-version}
++__version__ = "1.23.0+player.2.1"  # {x-release-please-version}
+diff --git a/pyproject.toml b/pyproject.toml
+index 4c03ecc..0414c67 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,6 +1,6 @@
+ [project]
+ name = "pikaraoke"
+-version = "1.23.0"
++version = "1.23.0+player.2.1"
+ description = "Youtube-based Karaoke machine for Raspberry Pi, OSX, Windows, and Linux"
+ authors = [{name = "Vic Wong"}]
+ readme = "docs/README.md"
+diff --git a/run_player.py b/run_player.py
+new file mode 100644
+index 0000000..5bc1ce0
+--- /dev/null
++++ b/run_player.py
+@@ -0,0 +1,9 @@
++"""Launch this checkout with local dependencies. Never edit the installed package."""
++from pathlib import Path
++import sys
++
++if __name__ == "__main__":
++    sys.path.insert(0, str(Path(__file__).resolve().parent))
++    from pikaraoke.app import main
++
++    main()
+diff --git a/tests/unit/test_player_transport.py b/tests/unit/test_player_transport.py
+new file mode 100644
+index 0000000..4215cd1
+--- /dev/null
++++ b/tests/unit/test_player_transport.py
+@@ -0,0 +1,97 @@
++"""Regression tests for the player controls and navigation history."""
++from threading import Lock
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++from flask import Flask
++from flask_babel import Babel
++
++from pikaraoke.lib.admin_auth import AdminAuth
++from pikaraoke.lib.events import EventSystem
++from pikaraoke.lib.playback_controller import PlaybackController
++from pikaraoke.lib.preference_manager import PreferenceManager
++from pikaraoke.routes import controller
++
++
++@pytest.fixture
++def player(tmp_path, monkeypatch):
++    prefs = PreferenceManager(str(tmp_path / "config.ini"))
++    events = EventSystem()
++    pc = PlaybackController(prefs, events, str)
++    pc.now_playing = "B"
++    pc.now_playing_user = "Singer"
++    pc.now_playing_transpose = -2
++    pc.now_playing_filename = str(tmp_path / "B.mp4")
++    pc.now_playing_url = pc.pk_ready = "/stream/2.m3u8"
++    pc.is_playing, pc.is_paused = True, False
++    app = Flask(__name__)
++    Babel(app)
++    app.secret_key = "test"
++    queue = []
++    app.config["ADMIN_AUTH"] = AdminAuth(prefs)
++    app.config["KARAOKE_INSTANCE"] = SimpleNamespace(
++        playback_controller=pc, _playback_lock=Lock(),
++        queue_manager=SimpleNamespace(queue=queue), events=events,
++        update_now_playing_socket=lambda: None,
++    )
++    app.register_blueprint(controller.controller_bp)
++    emit = Mock()
++    monkeypatch.setattr(controller, "broadcast_event", emit)
++    monkeypatch.setattr("pikaraoke.lib.playback_controller.delete_tmp_dir", lambda: None)
++    monkeypatch.setattr(pc.stream_manager, "kill_ffmpeg", lambda: None)
++    return app.test_client(), pc, queue, emit
++
++
++@pytest.mark.parametrize("body", [{"delta": 10}, {"delta": -10}, {"at": 0}, {"at": 36.5}])
++def test_seek_for_active_song(player, body):
++    client, pc, _, emit = player
++    data = dict(body, url=pc.now_playing_url)
++    assert client.post("/pk_seek", json=data).status_code == 204
++    emit.assert_called_once_with("pk_seek", data)
++
++
++@pytest.mark.parametrize("body", [{"at": -1}, {"at": True}, {"delta": 0}, {"at": 1, "delta": 10}])
++def test_reject_invalid_seek(player, body):
++    client, pc, _, emit = player
++    assert client.post("/pk_seek", json=dict(body, url=pc.now_playing_url)).status_code == 400
++    emit.assert_not_called()
++
++
++@pytest.mark.parametrize("path", ["/pk_seek", "/pk_transport"])
++def test_stale_track_and_guest_cannot_control_player(player, path):
++    client, pc, _, emit = player
++    assert client.post(path, json=dict(url="old", action="next")).status_code == 409
++    client.application.config["ADMIN_AUTH"].set_password("test-only")
++    assert client.post(path, json=dict(url=pc.now_playing_url, action="next")).status_code == 403
++    emit.assert_not_called()
++
++
++def test_back_preserves_interrupted_song_and_remaining_order(player, tmp_path):
++    client, pc, queue, _ = player
++    old = tmp_path / "A.mp4"
++    old.touch()
++    previous = dict(pc.pk_item(), title="A", file=str(old), user="Previous")
++    current = pc.pk_item()
++    future = dict(current, title="C", file="C.mp4")
++    pc.pk_back.append(previous)
++    queue.append(future)
++    assert client.post("/pk_transport", json=dict(url=pc.now_playing_url, action="previous")).status_code == 204
++    assert queue == [previous, current, future]
++    assert not pc.pk_back and not pc.is_playing
++
++
++@pytest.mark.parametrize("action", ["next", "previous"])
++def test_boundary_does_not_end_current_song(player, action):
++    client, pc, _, emit = player
++    assert client.post("/pk_transport", json=dict(url=pc.now_playing_url, action=action)).status_code == 412
++    assert pc.is_playing
++    emit.assert_not_called()
++
++
++def test_pause_only_once(player):
++    client, pc, _, emit = player
++    for _ in range(2):
++        assert client.post("/pk_transport", json=dict(url=pc.now_playing_url, action="pause")).status_code == 204
++    assert pc.is_paused
++    emit.assert_called_once_with("pause")
+diff --git a/uv.lock b/uv.lock
+index e89e37f..55b3813 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -967,7 +967,7 @@ wheels = [
+ 
+ [[package]]
+ name = "pikaraoke"
+-version = "1.23.0"
++version = "1.23.0+player.2.1"
+ source = { editable = "." }
+ dependencies = [
+     { name = "babel" },
