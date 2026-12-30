@@ -1,4 +1,4 @@
-﻿PiKaraoke Player 2.11 для Windows
+﻿PiKaraoke Player 2.12 для Windows
 Закройте старую версию. Распакуйте весь архив и запустите START.cmd.
 CREATE_SHORTCUT.cmd создаёт отдельный ярлык на рабочем столе.
 Подробная инструкция находится в README.md.

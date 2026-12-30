@@ -148,3 +148,22 @@ def test_edit_saved_card_without_playing_song(episode, monkeypatch):
     assert client.get(URL).json == [card]
     client.delete(URL, json={"id": ident})
     assert client.put(endpoint, json=edit).status_code == 404
+
+
+def test_create_from_library_without_playback(episode, monkeypatch, tmp_path):
+    client, data = episode
+    k = client.application.config["KARAOKE_INSTANCE"]
+    pc = k.playback_controller
+    pc.now_playing_filename = pc.now_playing_url = None
+    pc.is_playing = False
+    monkeypatch.setattr("pikaraoke.lib.ffmpeg.get_media_duration", lambda path: 60)
+    track = games.game_track(str(tmp_path / "clip.mp4"), tmp_path)[0]
+    del data["url"]
+    assert client.post(URL, json=dict(data, library_track="/tmp/other.mp4")).status_code == 404
+    assert client.post(URL, json=dict(data, library_track=track, end=70)).status_code == 400
+    assert client.post(URL, json=dict(data, library_track=track)).status_code == 201
+    card, = client.get(URL).json
+    assert card["track"] == track and card["name"] == "clip"
+    assert not pc.is_playing and pc.now_playing_url is None
+    k.song_manager.songs.clear()
+    assert client.post(URL, json=dict(data, library_track=track)).status_code == 404

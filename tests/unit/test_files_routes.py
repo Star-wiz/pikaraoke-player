@@ -690,3 +690,12 @@ class TestFolderLanding:
         body = _browse(client, app, self.ONLY_FOLDERS, "?view=folders&q=zzz").data.decode()
         assert 'id="song-filter"' in body
         assert 'id="browse-results"' in body
+
+
+@pytest.mark.parametrize("query", ["", "?partial=1&q=clip"])
+def test_episode_action_in_song_list(client, app, query):
+    songs = ["/songs/clip.mp4", "/songs/clip.mp3"]
+    body = _browse(client, app, songs, query).data.decode()
+    assert body.count('class="epLibrary" data-track=') == 1
+    assert body.count('class="epLibrary" disabled') == 1
+    assert 'class="epLibrary"' not in _browse(client, app, songs, query, admin=False).data.decode()

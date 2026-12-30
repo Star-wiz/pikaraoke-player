@@ -156,3 +156,8 @@ body:has(#epPlayer:not([hidden])),body:has(#pkCapture){overflow:hidden}
 
 .epCover.epExpired{pointer-events:none;filter:grayscale(1);animation:epExpire .5s ease-in-out forwards}
 @keyframes epExpire{from{opacity:1}to{opacity:0}}
+
+#browse-results .epLibraryCell{padding:0.35em 0 0.35em 0.55em;width:1%;vertical-align:top}
+.epLibrary{white-space:nowrap;border-radius:8px;padding:4px 9px;background:#133d39;color:#79f2cf;border:1px solid #328976;font:600 13px/1.35 system-ui;cursor:pointer}
+.epLibrary:enabled:hover,.epLibrary:focus-visible{background:#65ebc8;color:#072821}
+.epLibrary:disabled{opacity:.45;cursor:default}

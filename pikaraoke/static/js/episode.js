@@ -87,7 +87,38 @@
   }
   window.pkEpisodeButton=button;
   window.pkEditEpisode=item=>capture({at:item.at,song:item,item,state:()=>null});
-  function capture({at,url,song,state,item}){
+  // The song list is replaced on each filter change and SPA navigation.
+  let opening=false;
+  document.addEventListener('click',async e=>{
+    const btn=e.target.closest?.('button.epLibrary[data-track]');
+    if(!btn||opening||document.getElementById('pkCapture'))return;
+    opening=true;btn.disabled=true;
+    let resume=null;
+    const restore=()=>{
+      if(!resume)return;
+      const url=resume;resume=null;
+      return fetch(base+'/pk_transport',{method:'POST',keepalive:true,
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({url,action:'play'})
+      }).catch(()=>showNotification('Для продолжения песни нажмите ▶','is-warning'));
+    };
+    window.addEventListener('pagehide',restore);
+    try{
+      const res=await fetch(base+'/now_playing',{cache:'no-store'});
+      if(!res.ok)throw Error('Нет связи с PiKaraoke.');
+      const np=await res.json();
+      if(np.now_playing_url&&!np.is_paused){
+        await post('/pk_transport',{url:np.now_playing_url,action:'pause'});
+        resume=np.now_playing_url;
+      }
+      await capture({at:0,song:{track:btn.dataset.track},state:()=>np,library:true});
+    }catch(err){showNotification(err.message,'is-warning')}
+    finally{
+      window.removeEventListener('pagehide',restore);
+      await restore();
+      opening=false;btn.disabled=false;btn.focus({preventScroll:true});
+    }
+  });
+  function capture({at,url,song,state,item,library=false}){
     return new Promise((resolve,reject)=>{
       const ui=document.createElement('div');
       ui.id='pkCapture';ui.className='ep-ui';
@@ -135,7 +166,7 @@
       });
       const timeout=setTimeout(()=>finish('Не удалось открыть видео.'),15000);
       const stopAudio=window.pkPreviewAudio(v,text=>tip(text));
-      const monitor=item?null:setInterval(()=>{
+      const monitor=item||library?null:setInterval(()=>{
         if(state()?.now_playing_url!==url&&!busy)finish('Песня сменилась. Эпизод не добавлен.');
       },500);
       function finish(error){
@@ -275,6 +306,10 @@
         total=Math.floor(10*Math.min(v.duration,song.duration||Infinity))/10;
         if(!Number.isFinite(total)||total<.3||!v.videoWidth)return finish('Проверьте длительность видео.');
         t=clamp(at,0,total-.1);a=Math.max(0,fix(t-5));b=Math.min(total,fix(t+4));
+        if(library){
+          b=total;
+          tip('Найдите нужный кадр и обведите слово');
+        }
         if(item){
           a=item.start;b=Math.min(total,item.end);
           if(b-a<.199)return finish('Фрагмент выходит за пределы видео.');
@@ -304,7 +339,9 @@
           if(m.sample<m.from||m.sample>=m.to)m.sample=(m.from+m.to)/2;
         }
       }
+      let manuallyTrimmed=false;
       function adjust(id,pos,slide){
+        if(id==='Start'||id==='End')manuallyTrimmed=true;
         const m=active();pos=fix(pos);
         // Reconstruct from the grab point to avoid squeezing a mask irreversibly
         // if the user overshoots a boundary and drags it back.
@@ -466,6 +503,9 @@
           return;
         }
         if(t<a||t>=b){el.remove();tip('Для выделения выберите кадр внутри эпизода.');return}
+        if(library&&!regions.length&&!manuallyTrimmed){
+          a=Math.max(0,fix(t-5));b=Math.min(total,fix(t+4));
+        }
         const from=clamp(Math.floor(t*10)/10,a,fix(b-.1)),to=Math.min(b,fix(from+2));
         const color=nextColor(),num=palette.indexOf(color)+1;
         const m={el,box,from,to,sample:t,color,num};
@@ -482,7 +522,7 @@
         pause();busy=true;$('Cancel').disabled=true;layout();
         try{
           const endpoint='/games/episodes'+(item?'/'+item.id:'');
-          await post(endpoint,{url,revision:item?(item.revision??0):undefined,start:a,end:b,at:regions[0].sample,
+          await post(endpoint,{url,library_track:library?song.track:undefined,revision:item?(item.revision??0):undefined,start:a,end:b,at:regions[0].sample,
             block_ids:regions.map(m=>m.num),
             boxes:regions.map(m=>m.box),windows:regions.map(m=>[m.from,m.sample,m.to])},item?'PUT':'POST');
           finish();

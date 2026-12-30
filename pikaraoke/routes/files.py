@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+from pathlib import Path
 
 import flask_babel
 from flask import flash, redirect, render_template, request, url_for
@@ -16,6 +17,7 @@ from pikaraoke.karaoke import SongInUseError
 from pikaraoke.lib.current_app import get_karaoke_instance, get_site_name, is_admin
 from pikaraoke.lib.metadata_parser import youtube_id_suffix
 from pikaraoke.lib.song_manager import rename_collides
+from pikaraoke.routes.games import game_track
 
 _ = flask_babel.gettext
 
@@ -169,6 +171,14 @@ def browse():
     page_href = url_for("files.browse", **args.to_dict())
 
     admin = is_admin()
+    page_songs = songs[start_index : start_index + results_per_page]
+    game_keys = {}
+    if admin:
+        root = Path(k.song_manager.download_path).resolve()
+        for song in page_songs:
+            entry = game_track(song, root)
+            if entry:
+                game_keys[song] = entry[0]
     context = {
         "page": page,
         "per_page": results_per_page,
@@ -186,7 +196,8 @@ def browse():
         "q": q,
         # MSG: Title of the page listing the songs already on this machine.
         "title": _("Songs"),
-        "songs": songs[start_index : start_index + results_per_page],
+        "songs": page_songs,
+        "game_keys": game_keys,
         "admin": admin,
         "current_url": current_url,
         "view": "folders" if in_folders else "",

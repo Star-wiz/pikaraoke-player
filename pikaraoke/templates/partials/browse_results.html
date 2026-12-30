@@ -20,6 +20,16 @@
 				><i class="icon icon-list-add"></i>
 			</a>
 		</td>
+		{% if admin %}
+		<td class="epLibraryCell">
+			{% if game_keys.get(song) %}
+			<button type="button" class="epLibrary" data-track="{{game_keys[song]}}"
+				title="Создать эпизод из песни «{{display_name}}»" aria-label="В игру — {{display_name}}">В игру</button>
+			{% else %}
+			<button type="button" class="epLibrary" disabled title="Для эпизода нужно видео с текстом">В игру</button>
+			{% endif %}
+		</td>
+		{% endif %}
 		<td class="break-word" style="padding-right: 0">{{display_name}}</td>
 		{% if admin %}
 		<td style="padding-right: 0">

@@ -25,19 +25,26 @@ def require_host():
             abort(413)
 
 
+def game_track(name, root):
+    """Build the same opaque video key for a browse row and the game library."""
+    path = Path(os.path.abspath(name))
+    if path.suffix.lower() not in {".mp4", ".webm", ".mkv", ".mov", ".m4v"}:
+        return None
+    try:
+        relative = path.relative_to(root).as_posix()
+    except ValueError:
+        return None
+    return hashlib.sha256(relative.encode()).hexdigest(), relative, path
+
+
 def tracks():
     """Resolve opaque IDs strictly against indexed videos inside the library."""
     k = get_karaoke_instance()
     root = Path(k.download_path).resolve()
     for name in tuple(k.song_manager.songs):
-        path = Path(os.path.abspath(name))
-        if path.suffix.lower() not in {".mp4", ".webm", ".mkv", ".mov", ".m4v"}:
-            continue
-        try:
-            relative = path.relative_to(root).as_posix()
-        except ValueError:
-            continue
-        yield hashlib.sha256(relative.encode()).hexdigest(), relative, path
+        entry = game_track(name, root)
+        if entry:
+            yield entry
 
 
 @games_bp.get("")
@@ -174,6 +181,20 @@ def notify_changed():
         socket.emit("pk_episodes_changed")
 
 
+def library_song(track):
+    for key, name, path in tracks():
+        if key == track and path.is_file() and path.resolve().is_relative_to(
+            Path(get_karaoke_instance().download_path).resolve()
+        ):
+            break
+    else:
+        abort(404)
+    from pikaraoke.lib.ffmpeg import get_media_duration
+
+    duration = get_media_duration(str(path))
+    return dict(track=key, name=Path(name).stem, duration=None if duration is None else duration + .5)
+
+
 @games_bp.put("/episodes/<int:ident>")
 def edit_episode(ident):
     """Update the selected card without trusting client paths or the current queue."""
@@ -189,17 +210,7 @@ def edit_episode(ident):
     old = json.loads(row[0])
     if data["revision"] != old.get("revision", 0):
         abort(409)
-    for key, name, path in tracks():
-        if key == old["track"] and path.is_file() and path.resolve().is_relative_to(
-            Path(get_karaoke_instance().download_path).resolve()
-        ):
-            break
-    else:
-        abort(404)
-    from pikaraoke.lib.ffmpeg import get_media_duration
-
-    duration = get_media_duration(str(path))
-    song = dict(track=key, name=Path(name).stem, duration=None if duration is None else duration + .5)
+    song = library_song(old["track"])
     updated = checked_episode(data, song)
     updated["revision"] = data["revision"] + 1
     if "delay" in old:
@@ -226,7 +237,10 @@ def episodes():
         return jsonify(items)
     data = request.get_json()
     if request.method == "POST":
-        item = checked_episode(data)
+        if isinstance(data, dict) and "library_track" in data:
+            item = checked_episode(data, library_song(data["library_track"]))
+        else:
+            item = checked_episode(data)
         with collection() as db:
             ident = db.execute("INSERT INTO episodes(data) VALUES(?)", (json.dumps(item),)).lastrowid
         notify_changed()
