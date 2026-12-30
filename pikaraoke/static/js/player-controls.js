@@ -11,7 +11,9 @@ function pkSeekBar(root,send,notice) {
     <div style="color:#effafa;font:500 14px/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums;user-select:none">
       <div style="display:flex;align-items:center;gap:12px">
         <span>0:00</span>
-        <input type="range" aria-label="Перемотка песни" min="0" step="0.1" value="0" style="flex:1;width:0;min-width:36px;height:30px;margin:0;cursor:pointer;accent-color:#44e0bc;touch-action:pan-y">
+        <div style="position:relative;flex:1;min-width:36px">
+        <div class="pkMarkers"></div>
+        <input type="range" aria-label="Перемотка песни" min="0" step="0.1" value="0" style="display:block;width:100%;height:30px;margin:0;cursor:pointer;accent-color:#44e0bc;touch-action:pan-y"></div>
         <span>0:00</span>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;max-width:328px;margin:4px auto 1px;gap:3px">
@@ -25,6 +27,38 @@ function pkSeekBar(root,send,notice) {
   const [prev,back,toggle,forward,next]=root.querySelectorAll('button');
   const [current,end]=root.querySelectorAll('span');
   const slider=root.querySelector('input');
+  const markers=root.querySelector('.pkMarkers');
+  let revision=0;
+  async function refreshMarkers(){
+    const request=++revision;
+    markers.replaceChildren();
+    if(!total||!stream)return;
+    try{
+      const res=await fetch(window.pikaraokeConfig.basePath+'/games/markers',{cache:'no-store'});
+      if(!res.ok)return;
+      const spans=await res.json();
+      if(request!==revision)return;
+      const colors=['#ffbd62','#64ceff','#ff82ae','#a8e36d','#bc9bff','#f89879'];
+      const ends=[];
+      for(const [id,start,stop] of spans.sort((a,b)=>a[1]-b[1])){
+        if(start>=total)continue;
+        let lane=ends.findIndex(end=>end<=start);
+        if(lane<0)lane=ends.length;
+        ends[lane]=stop;
+        const bar=document.createElement('div');
+        bar.title='Эпизод '+id+' · '+time(start)+' – '+time(stop);
+        Object.assign(bar.style,{left:start/total*100+'%',width:(Math.min(stop,total)-start)/total*100+'%',
+          background:colors[(id-1)%colors.length]});
+        bar.dataset.lane=lane;
+        markers.append(bar);
+      }
+      for(const bar of markers.children){
+        bar.style.top=100*bar.dataset.lane/ends.length+'%';
+        bar.style.height=100/ends.length+'%';
+      }
+    }catch{ /* Markers are optional when the game library is unavailable. */ }
+  }
+  markers.refresh=refreshMarkers;
   const time=n=>Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');
   let dragging=false,stream=null,last=0,total=0,paused=false,busy=false;
   let canPrev=false,canNext=false;
@@ -84,6 +118,7 @@ function pkSeekBar(root,send,notice) {
     get dragging(){return dragging;},
     toggle:()=>toggle.click(),
     update(url,pos,duration,np){
+      const changed=stream!==url||(!total&&duration>0);
       if(stream!==url){dragging=false;busy=false;stream=url;last=0;}
       if(np){
         canPrev=!!np.pk_has_previous;canNext=!!np.up_next;
@@ -97,6 +132,7 @@ function pkSeekBar(root,send,notice) {
         else next.title='Дальше очередь пуста';
       }
       total=Number.isFinite(+duration)&&duration>0?+duration:0;
+      if(changed)refreshMarkers();
       last=Math.max(0,Number(pos)||0);
       if(!dragging){
         enable();
@@ -107,3 +143,9 @@ function pkSeekBar(root,send,notice) {
     }
   };
 }
+
+$(function(){
+  const refresh=()=>document.querySelectorAll('.pkMarkers').forEach(el=>el.refresh?.());
+  window.socket?.on('pk_episodes_changed',refresh);
+  window.socket?.on('connect',refresh);
+});

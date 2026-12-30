@@ -102,3 +102,16 @@ def test_invalid_mask_windows(episode, bad):
     client, data = episode
     assert client.post(URL, json=dict(data, windows=bad)).status_code == 400
     assert client.get(URL).json == []
+
+
+def test_markers_follow_current_track_and_deletion(episode):
+    client, data = episode
+    one = client.post(URL, json=data).json
+    two = client.post(URL, json=dict(data, start=8, end=16)).json
+    spans = client.get("/games/markers").json
+    assert spans == [[one["id"], 7, 14], [two["id"], 8, 16]]
+    client.delete(URL, json=one)
+    assert client.get("/games/markers").json == spans[1:]
+    pc = client.application.config["KARAOKE_INSTANCE"].playback_controller
+    pc.now_playing_filename = pc.now_playing_filename.replace("clip.mp4", "other.mp4")
+    assert client.get("/games/markers").json == []

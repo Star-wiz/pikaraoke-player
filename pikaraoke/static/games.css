@@ -15,10 +15,12 @@ button.pk-add{display:block;margin:9px auto 0;padding:7px 16px;color:var(--accen
 #epShot{cursor:crosshair;touch-action:none;user-select:none}
 #epShot video,#epPicture video{width:100%;height:100%;display:block;object-fit:fill}
 #pkCapture:not(.ready) #epShot{visibility:hidden}
+.epCover{z-index:1;pointer-events:none}
+#epPicture{isolation:isolate}
 #epMarks{position:absolute;inset:0;pointer-events:none}
 #epMarks div,.epCover{position:absolute;border-radius:5px;background:#14232d}
 @supports ((backdrop-filter:blur(25px)) or (-webkit-backdrop-filter:blur(25px))){
- #epMarks div,.epCover{background:#10253480;backdrop-filter:blur(25px);-webkit-backdrop-filter:blur(25px)}
+ #epMarks div,.epCover{background:#102534e6;backdrop-filter:blur(25px);-webkit-backdrop-filter:blur(25px)}
 }
 #pkCapture footer{width:min(90vw,1060px);margin:auto;padding:12px 0 15px}
 .epLabels{color:#a3b9c7;font-variant-numeric:tabular-nums}
@@ -75,10 +77,12 @@ body:has(#epPlayer:not([hidden])),body:has(#pkCapture){overflow:hidden}
 #pkCapture footer{margin:0 auto;padding:9px 0 12px}
 #pkCapture #epClock{color:white}
 #pkCapture .epRail{position:relative;cursor:pointer;margin:0 14px;height:46px;touch-action:none;user-select:none;--ink:var(--accent)}
-#pkCapture .epRail::before,#pkCapture .epRail i,#epStripe{content:"";position:absolute;top:calc(50% - 4px);height:8px;border-radius:5px}
+#pkCapture .epRail::before,#pkCapture .epRail i{content:"";position:absolute;top:calc(50% - 4px);height:8px;border-radius:5px}
 .epRail::before{left:0;right:0;background:#334759}
 .epRail i{background:var(--ink)}
-#pkCapture #epStripe{background:var(--amber);pointer-events:none}
+#epStripes{position:absolute;inset:50% 0 auto;transform:translateY(-50%);display:flex;flex-direction:column;pointer-events:none}
+#epStripes>span{position:relative;flex:1}
+.epStripe{position:absolute;top:0;bottom:0;min-width:3px;border-radius:2px;box-shadow:0 0 0 1px #07151e88}
 #pkCapture .epRail button{background:var(--ink);position:absolute;top:50%;height:26px;width:19px;border:1px solid #0f2734;padding:0;touch-action:none;cursor:ew-resize}
 #pkCapture .epRail button.left{transform:translate(-100%,-50%);border-radius:7px 2px 2px 7px}
 #pkCapture .epRail button.right{transform:translate(0,-50%);border-radius:2px 7px 7px 2px}
@@ -133,3 +137,7 @@ body:has(#epPlayer:not([hidden])),body:has(#pkCapture){overflow:hidden}
  #epSpace{min-width:0}
  #epTracks{max-height:clamp(32px,100vh - 213px,154px)}
 }
+
+.pkMarkers{position:absolute;inset:0 8px auto;height:9px;overflow:hidden;border-radius:3px}
+.pkMarkers:empty{display:none}
+.pkMarkers>div{position:absolute;min-width:3px;border-radius:2px}

@@ -136,6 +136,35 @@ def checked_episode(data):
     return episode
 
 
+@games_bp.get("/markers")
+def markers():
+    """Return just the saved time spans of the current local video."""
+    k = get_karaoke_instance()
+    pc = k.playback_controller
+    if not pc.now_playing_url or not pc.now_playing_filename:
+        return jsonify([])
+    try:
+        name = Path(os.path.abspath(pc.now_playing_filename)).relative_to(
+            Path(k.download_path).resolve()
+        ).as_posix()
+    except ValueError:
+        return jsonify([])
+    key = hashlib.sha256(name.encode()).hexdigest()
+    spans = []
+    with collection() as db:
+        for ident, raw in db.execute("SELECT id,data FROM episodes ORDER BY id"):
+            item = json.loads(raw)
+            if item["track"] == key:
+                spans.append([ident, item["start"], item["end"]])
+    return jsonify(spans)
+
+
+def notify_changed():
+    socket = getattr(get_karaoke_instance(), "socketio", None)
+    if socket:
+        socket.emit("pk_episodes_changed")
+
+
 @games_bp.route("/episodes", methods=["GET", "POST", "DELETE"])
 def episodes():
     if request.method == "GET":
@@ -153,6 +182,7 @@ def episodes():
         item = checked_episode(data)
         with collection() as db:
             ident = db.execute("INSERT INTO episodes(data) VALUES(?)", (json.dumps(item),)).lastrowid
+        notify_changed()
         return jsonify(id=ident), 201
     ident = data.get("id") if isinstance(data, dict) else None
     if type(ident) is not int or not 0 < ident < 2**63:
@@ -160,4 +190,5 @@ def episodes():
     with collection() as db:
         if not db.execute("DELETE FROM episodes WHERE id=?", (ident,)).rowcount:
             abort(404)
+    notify_changed()
     return jsonify(ok=True)

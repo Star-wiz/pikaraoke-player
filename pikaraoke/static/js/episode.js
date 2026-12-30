@@ -3,6 +3,22 @@
   const base=window.pikaraokeConfig.basePath;
   const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
   const time=t=>Math.floor(t/60)+':'+(Math.floor(t*10+1e-7)%600/10).toFixed(1).padStart(4,'0');
+  // Follow the media clock, so a pause freezes a dissolve and a seek resets it.
+  const smooth=x=>x*x*(3-2*x);
+  window.pkEpisodeFX={
+    gain(t,start,end){
+      const fade=Math.min(.5,(end-start)/2);
+      return fade>0?smooth(clamp(Math.min(t-start,end-t)/fade,0,1)):0;
+    },
+    cover(el,t,from,to,editing=false){
+      const on=t>=from&&t<to;
+      const opacity=t<from?0:1-smooth(clamp((t-to)/.5,0,1));
+      el.hidden=!editing&&!opacity;
+      el.style.opacity=editing?'':String(opacity);
+      el.classList.toggle('outlineOnly',editing&&!on);
+      return on;
+    }
+  };
   async function post(path,body){
     const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(!r.ok)throw Error(({403:'Войдите как администратор PiKaraoke.',409:'Песня меняется. Повторите позже.',
@@ -85,7 +101,7 @@
         <footer>
           <div class="epLabels"><span>Начало <b id="epA"></b></span><strong id="epClock"></strong><span>Конец <b id="epB"></b></span></div>
           <div id="epRange" class="epRail">
-            <i></i><span id="epStripe"></span>
+            <i></i><span id="epStripes"></span>
             <button id="epStart" class="epKnob left" role="slider" aria-label="Начало эпизода"></button>
             <button id="epEnd" class="epKnob right" role="slider" aria-label="Конец эпизода"></button>
             <button id="epCursor" class="epNeedle" role="slider" aria-label="Позиция воспроизведения"></button>
@@ -155,9 +171,7 @@
         for(const m of regions){
           m.needle.hidden=t<a||t>b;
           m.needle.style.left=cursor;
-          const on=t>=m.from&&t<m.to;
-          m.el.hidden=!on&&!v.paused;
-          m.el.classList.toggle('outlineOnly',!on);
+          const on=window.pkEpisodeFX.cover(m.el,t,m.from,m.to,v.paused);
           m.row.classList.toggle('covering',on);
         }
         shot.classList.toggle('previewing',!v.paused);
@@ -170,15 +184,14 @@
         span($('Range').querySelector('i'),a/total,b/total);
         $('Word').classList.toggle('empty',!m);
         $('Save').disabled=$('Undo').disabled=!m||busy;
-        $('Stripe').hidden=!m;
+        $('Stripes').style.height=Math.min(32,Math.max(10,regions.length*5))+'px';
         if(m){
           $('Word').style.setProperty('--selected',m.color);
-          $('Stripe').style.background=m.color;
           $('Label').textContent='Рамка '+m.num;
           $('Window').textContent=time(m.from)+' – '+time(m.to)+' · '+fix(m.to-m.from).toFixed(1)+' с';
-          span($('Stripe'),m.from/total,m.to/total);
         }
         for(const r of regions){
+          span(r.stripe,r.from/total,r.to/total);
           span(r.bar,(r.from-a)/len,(r.to-a)/len);
           knob(r.left,r.from,a,len);knob(r.right,r.to,a,len);
           r.bar.title='Рамка '+r.num+' · '+time(r.from)+' – '+time(r.to);
@@ -206,6 +219,12 @@
         Object.assign(m,{row,bar:rail.querySelector('i'),needle:rail.querySelector('em'),
           left:rail.querySelector('.left'),right:rail.querySelector('.right'),
           guide:rail.querySelector('.epGuide'),tag:row.querySelector('.epTag')});
+        m.stripe=document.createElement('span');
+        m.stripe.className='epStripe';
+        m.stripe.style.background=m.color;
+        const lane=document.createElement('span');
+        lane.append(m.stripe);
+        $('Stripes').append(lane);
         row.style.setProperty('--color',m.color);
         m.el.style.setProperty('--color',m.color);
         m.el.dataset.num=m.num;
@@ -229,16 +248,19 @@
         if(done||v.paused)return;
         if(!v.seeking){
           t=v.currentTime;
+          v.volume=window.pkEpisodeFX.gain(t,playFrom,stopAt);
           if(t>=stopAt){seek(stopAt);return}
           paint();
         }
         raf=requestAnimationFrame(tick);
       }
+      let playFrom=0;
       async function play(whole=false){
         if(!total||busy)return;
         if(!whole&&!v.paused){pause();return}
         if(whole||t>=total-.01||Math.abs(t-b)<.01)seek(a);
         stopAt=t<b?b:total;
+        playFrom=t;v.volume=0;
         try{
           await v.play();
           if(done||v.paused)return;
@@ -412,7 +434,7 @@
       shot.onpointercancel=()=>{drag?.el.remove();drag=null};
       $('Undo').onclick=()=>{
         if(sliding)return;
-        const [old]=regions.splice(selected,1);old.el.remove();old.row.remove();
+        const [old]=regions.splice(selected,1);old.el.remove();old.row.remove();old.stripe.parentNode.remove();
         select(Math.min(selected,regions.length-1));
       };
       $('Cancel').onclick=()=>finish();

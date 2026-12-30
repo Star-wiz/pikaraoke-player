@@ -211,28 +211,38 @@
       const el=document.createElement('div');el.className='epCover';picture.append(el);
       const follow=windowTimes||s.item.follow===false?null:tracker(rect);
       follow?.(); // Use the exact selected word as the reference, not the first frame.
-      position(el,windowTimes?null:rect);
+      // A hidden element still needs geometry before the first visible frame.
+      position(el,rect);
+      el.hidden=true;
       s.masks.push({el,rect,follow,windowTimes});
     }
   }
   function reveal(s){
     if(run!==s)return;
     $('Status').textContent='';$('Answer').hidden=false;
-    s.masks.forEach(m=>m.el.hidden=true);
+    for(const m of s.masks){
+      if(m.el.hidden)continue;
+      if(!m.el.animate){m.el.hidden=true;continue}
+      const fade=m.el.animate([{opacity:getComputedStyle(m.el).opacity},{opacity:0}],
+        {duration:500,easing:'ease-in-out',fill:'forwards'});
+      fade.onfinish=()=>{m.el.hidden=true};
+    }
   }
   function tick(s){
     if(s!==run||s.finished)return;
     const t=v.currentTime,item=s.item;
+    v.volume=window.pkEpisodeFX.gain(t,item.start,s.end);
     $('Progress').value=Math.max(0,(t-item.start)/(s.end-item.start));
     if(item.windows){
       // Explicit intervals are authoritative, just as in the editor preview.
       for(const m of s.masks){
         const [from,,to]=m.windowTimes;
-        m.el.hidden=t<from||t>=to;
+        // On a frozen final frame keep the answer covered until reveal().
+        window.pkEpisodeFX.cover(m.el,t,from,to>=s.end?Infinity:to);
       }
     }
     if(t>=s.end-.012||v.ended){
-      s.finished=true;v.pause();$('Pause').hidden=true;
+      s.finished=true;v.volume=0;v.pause();$('Pause').hidden=true;
       $('Progress').value=1;
       $('Status').textContent='Сейчас откроется ответ…';
       timer=setTimeout(()=>reveal(s),1000*(item.delay??2));return;
@@ -241,7 +251,10 @@
       s.last=t;
       for(const m of s.masks){
         if(item.hide!=null&&t<item.hide){position(m.el,null);continue}
-        if(item.removeAt!=null&&t>=item.removeAt){position(m.el,null);continue}
+        if(item.removeAt!=null&&t>=item.removeAt){
+          if(!m.lost)window.pkEpisodeFX.cover(m.el,t,item.hide??item.start,item.removeAt);
+          continue;
+        }
         if(t<item.at){
           const early=m.follow && t<item.at-.15;
           position(m.el,early?m.follow(true):m.rect);continue;
@@ -291,10 +304,11 @@
       if(run!==s)return;
       await seek(v,item.start);
       if(run!==s)return;
-      picture.style.visibility='visible';s.ready=true;
+      s.ready=true;
       $('Status').textContent='';$('Pause').hidden=false;
       v.onerror=()=>{if(run===s)closePlayer('Не удалось воспроизвести видео.')};
       tick(s);
+      picture.style.visibility='visible';
       try{await v.play()}catch{if(run===s)$('Pause').textContent='▶ Начать'}
     }catch(e){if(run===s)closePlayer(e.message)}
   }
