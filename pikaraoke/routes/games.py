@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, render_template, request, send_file
@@ -30,7 +30,7 @@ def tracks():
     k = get_karaoke_instance()
     root = Path(k.download_path).resolve()
     for name in tuple(k.song_manager.songs):
-        path = Path(name)
+        path = Path(os.path.abspath(name))
         if path.suffix.lower() not in {".mp4", ".webm", ".mkv", ".mov", ".m4v"}:
             continue
         try:
@@ -42,9 +42,7 @@ def tracks():
 
 @games_bp.get("")
 def games():
-    return render_template("games.html", title="Угадай слово", site_title=get_site_name(),
-                           admin=True, tracks=sorted([(key, name) for key, name, _ in tracks()],
-                                                    key=lambda x: x[1].casefold()))
+    return render_template("games.html", title="Угадай слово", site_title=get_site_name(), admin=True)
 
 
 @games_bp.get("/video/<key>")
@@ -61,62 +59,91 @@ def video(key):
     abort(404)
 
 
-def checked_game(data, available):
-    """Validate the full game before writing any changes."""
-    def valid(condition):
-        if not condition:
+@contextmanager
+def collection():
+    """Import the 2.2 levels exactly once, leaving the original table intact."""
+    path = os.path.join(get_data_directory(), "word-games.db")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS episodes("
+                   "id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL)")
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='games'").fetchone():
+                for name, raw in db.execute("SELECT name,levels FROM games ORDER BY id"):
+                    for level in json.loads(raw):
+                        level.update(name=name, boxes=[level.pop("box")], at=level["hide"])
+                        db.execute("INSERT INTO episodes(data) VALUES(?)", (json.dumps(level),))
+            db.execute("PRAGMA user_version=1")
+        yield db
+
+
+def current(url):
+    """Bind an edit to the exact song being played, never a client-supplied path."""
+    pc = get_karaoke_instance().playback_controller
+    if not url or pc.now_playing_url != url or not pc.now_playing_filename or not pc.is_playing:
+        abort(409)
+    filename = os.path.abspath(pc.now_playing_filename)
+    for key, name, path in tracks():
+        if path == Path(filename):
+            return dict(track=key, name=Path(name).stem, duration=pc.now_playing_duration)
+    abort(415)
+
+
+@games_bp.post("/current")
+def current_video():
+    data = request.get_json()
+    return jsonify(current(data.get("url") if isinstance(data, dict) else None))
+
+
+def number(value):
+    return type(value) in (int, float) and 0 <= value <= 86400
+
+
+def checked_episode(data):
+    """Keep only validated coordinates and time markers, never video bytes."""
+    if not isinstance(data, dict):
+        abort(400)
+    song = current(data.get("url"))
+    duration = song.pop("duration")
+    start, at, end = (data.get(k) for k in ("start", "at", "end"))
+    if not all(map(number, (start, at, end))) or not start <= at < end:
+        abort(400)
+    if end - start < .2 or (duration and end > duration + .1):
+        abort(400)
+    boxes = data.get("boxes")
+    if not isinstance(boxes, list) or not 1 <= len(boxes) <= 16:
+        abort(400)
+    for box in boxes:
+        if not isinstance(box, list) or len(box) != 4 or not all(map(number, box)):
             abort(400)
-
-    def number(n):
-        return type(n) in (int, float) and 0 <= n <= 86400
-
-    valid(isinstance(data, dict))
-    name, levels, ident = data.get("name"), data.get("levels"), data.get("id")
-    valid(ident is None or (type(ident) is int and 0 < ident < 2**63))
-    valid(isinstance(name, str) and 0 < len(name.strip()) <= 80)
-    valid(isinstance(levels, list) and 1 <= len(levels) <= 100)
-    clean = []
-    for level in levels:
-        valid(isinstance(level, dict))
-        track = level.get("track")
-        valid(isinstance(track, str) and track in available)
-        times = {k: level.get(k) for k in ("start", "hide", "until", "end", "delay")}
-        valid(all(number(t) for t in times.values()))
-        valid(times["start"] <= times["hide"] < times["until"] <= times["end"])
-        valid(times["delay"] <= 10)
-        valid(level.get("style") in ("blur", "block") and type(level.get("follow")) is bool)
-        box = level.get("box")
-        valid(isinstance(box, list) and len(box) == 4 and all(number(v) for v in box))
         x, y, w, h = box
-        valid(min(w, h) >= .005 and x + w <= 1.000001 and y + h <= 1.000001)
-        if "removeAt" in level:
-            at = level["removeAt"]
-            valid(number(at) and times["hide"] < at <= times["end"])
-            times["removeAt"] = at
-        clean.append(dict(times, track=track, box=box, style=level["style"], follow=level["follow"]))
-    return ident, name.strip(), clean
+        if min(w, h) < .005 or x + w > 1.000001 or y + h > 1.000001:
+            abort(400)
+    return dict(song, start=start, at=at, end=end, boxes=boxes)
 
 
-@games_bp.route("/saved", methods=["GET", "POST", "DELETE"])
-def saved():
-    with closing(sqlite3.connect(os.path.join(get_data_directory(), "word-games.db"))) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                   " name TEXT NOT NULL, levels TEXT NOT NULL)")
-        if request.method == "GET":
-            return jsonify([dict(id=i, name=n, levels=json.loads(l)) for i, n, l in
-                            db.execute("SELECT id,name,levels FROM games ORDER BY id DESC")])
-        data = request.get_json()
-        if request.method == "DELETE":
-            ident = data.get("id") if isinstance(data, dict) else None
-            if type(ident) is not int or not 0 < ident < 2**63:
-                abort(400)
-            if not db.execute("DELETE FROM games WHERE id=?", (ident,)).rowcount:
-                abort(404)
-            return jsonify(ok=True)
-        ident, name, levels = checked_game(data, {key for key, _, _ in tracks()})
-        payload = json.dumps(levels)
-        if ident is None:
-            ident = db.execute("INSERT INTO games(name,levels) VALUES(?,?)", (name, payload)).lastrowid
-        elif not db.execute("UPDATE games SET name=?,levels=? WHERE id=?", (name, payload, ident)).rowcount:
+@games_bp.route("/episodes", methods=["GET", "POST", "DELETE"])
+def episodes():
+    if request.method == "GET":
+        available = {key: Path(name).stem for key, name, _ in tracks()}
+        with collection() as db:
+            items = []
+            for ident, raw in db.execute("SELECT id,data FROM episodes ORDER BY id DESC"):
+                item = json.loads(raw)
+                item.update(id=ident, available=item["track"] in available)
+                item["name"] = available.get(item["track"], item["name"])
+                items.append(item)
+        return jsonify(items)
+    data = request.get_json()
+    if request.method == "POST":
+        item = checked_episode(data)
+        with collection() as db:
+            ident = db.execute("INSERT INTO episodes(data) VALUES(?)", (json.dumps(item),)).lastrowid
+        return jsonify(id=ident), 201
+    ident = data.get("id") if isinstance(data, dict) else None
+    if type(ident) is not int or not 0 < ident < 2**63:
+        abort(400)
+    with collection() as db:
+        if not db.execute("DELETE FROM episodes WHERE id=?", (ident,)).rowcount:
             abort(404)
-        return jsonify(id=ident)
+    return jsonify(ok=True)

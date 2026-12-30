@@ -1,220 +1,146 @@
-// Games run in this tab. Neither editing nor scoring mutates the karaoke queue.
+// One gallery. The original video stays in the local library.
 (() => {
-  const $ = id => document.getElementById(id);
-  const root = $('wg');
-  if (!root) return;
-  const v=$('clip'), frame=$('frame'), mask=$('mask'), stage=$('stage'), track=$('track');
-  const times=['start','hide','until','end','delay'];
-  const controls=['style','follow','removeAt',...times];
-  // Leaving this editor must stop its independent video and release listeners.
+  const $=id=>document.getElementById('ep'+id);
+  const gallery=document.getElementById('episodes');
+  if(!gallery)return;
+  const root=gallery.dataset.root,base=window.pikaraokeConfig.basePath;
+  // In PiKaraoke's built-in menu the parent owns the screen.
+  const menu=window.frameElement?.closest('#menu-container');
+  if(menu){
+    menu.classList.add('epGallery');
+    const back=document.createElement('button');
+    back.textContent='‹ Караоке';
+    back.onclick=()=>menu.ownerDocument.querySelector('#menu a').click();
+    gallery.querySelector('.epTop').prepend(back);
+    window.addEventListener('pagehide',()=>menu.classList.remove('epGallery'));
+  }
+  const src=item=>root+'/video/'+item.track;
+  const v=$('Video'),picture=$('Picture'),player=$('Player');
+  const message=text=>$('Notice').textContent=text;
+  const stamp=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+  const textRange=item=>stamp(item.start)+' – '+stamp(item.end);
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  let items=[],run=null,raf,timer,previewQueue=[],previewCount=0;
   document.querySelectorAll('nav a').forEach(a=>a.classList.add('no-spa'));
-  $('autoRemove').onclick=()=>{$('removeAt').value='';dirty=true};
-  const options=Array.from(track.options).slice(1);
-  const names=new Map(options.map(o=>[o.value,o.text]));
-  const note=text=>$('message').textContent=text;
-  const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
-  const round=t=>Math.round(t*100)/100;
-  let games=[],id=null,levels=[],edit=-1,box=null,anchor=null,dirty=false,changed=false;
-  let session=null,raf=0,timeout=0,loading=null;
-  const clear=()=>{cancelAnimationFrame(raf);clearTimeout(timeout);};
-  const source=key=>root.dataset.root+'/video/'+key;
-  const warn=()=>!dirty||confirm('Отменить изменения текущего уровня?');
-  function place(rect) {
-    mask.hidden=!rect;
-    if(!rect)return;
-    ['left','top','width','height'].forEach((key,i)=>mask.style[key]=100*rect[i]+'%');
+
+  async function request(path,method='GET',body){
+    const res=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!res.ok)throw Error('Проверьте соединение с PiKaraoke и права администратора.');
+    if(res.status!==204)return res.json();
   }
-  function fit(){
-    if(!v.videoWidth)return;
-    const scale=Math.min(stage.clientWidth/v.videoWidth,stage.clientHeight/v.videoHeight);
-    frame.style.width=scale*v.videoWidth+'px';
-    frame.style.height=scale*v.videoHeight+'px';
-  }
-  new ResizeObserver(fit).observe(stage);
-  function stamp(t){
-    return Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0');
-  }
-  function load(key,at,defaults=false){
-    v.pause();
-    $('hint').hidden=!!key;
-    if(!key){v.removeAttribute('src');v.load();return}
-    loading={key,at,defaults};
-    v.src=source(key);
-  }
-  v.onloadedmetadata=()=>{
-    fit();
-    if(!loading)return;
-    const {key,at,defaults}=loading;
-    if(v.getAttribute('src')!==source(key))return;
-    loading=null;
-    $('position').max=v.duration;
-    if(defaults){
-      $('start').value=0;
-      $('end').value=Math.floor(v.duration*100)/100;
-      $('hide').value=0;
-      $('until').value=Math.min(3,+$('end').value);
-    }
-    if(at>v.duration||!Number.isFinite(v.duration)){
-      if(session)exit();
-      note('Проверьте длительность выбранного видео.');return;
-    }
-    v.currentTime=at;
-    if(session){
-      const run=session;
-      if(run.level.end>v.duration+.05){exit();note('Видео стало короче уровня.');return}
-      v.play().catch(()=>{if(session===run)$('pauseGame').textContent='▶ Начать'});
-      tick();
-    }
-  };
-  v.onerror=()=>{
-    if(!v.hasAttribute('src'))return;
-    if(session)exit();
-    note('Видео недоступно или браузер не поддерживает кодек. Попробуйте MP4 (H.264) или WebM.');
-  };
-  v.ontimeupdate=()=>{
-    $('clock').textContent=stamp(v.currentTime);
-    $('position').value=v.currentTime;
-  };
-  v.onplay=v.onpause=()=>{
-    $('playClip').textContent=v.paused?'▶':'Ⅱ';
-    $('pauseGame').textContent=v.paused?'▶ Продолжить':'Ⅱ Пауза';
-  };
-  function toggle(){
-    if(v.readyState<1||session?.finished)return;
-    if(v.paused)v.play().catch(()=>note('Не удалось начать воспроизведение.'));
-    else v.pause();
-  }
-  $('playClip').onclick=$('pauseGame').onclick=toggle;
-  $('position').oninput=e=>{v.pause();v.currentTime=+e.target.value};
-  for(const [key,step] of [['backFrame',-.1],['forwardFrame',.1]]){
-    $(key).onclick=()=>{if(v.readyState){v.pause();v.currentTime=clamp(v.currentTime+step,0,v.duration)}};
-  }
-  root.querySelectorAll('[data-set]').forEach(btn=>btn.onclick=()=>{
-    $(btn.dataset.set).value=round(v.currentTime);dirty=true;
-  });
-  controls.forEach(k=>$(k).oninput=()=>dirty=true);
-  $('gameName').oninput=()=>changed=true;
-  $('filter').oninput=()=>{
-    const q=$('filter').value.trim().toLowerCase();
-    track.length=1;
-    for(const opt of options)if(opt.value===track.dataset.current||opt.text.toLowerCase().includes(q))track.add(opt);
-    track.value=track.dataset.current||'';
-  };
-  track.onchange=()=>{
-    track.dataset.current=track.value;
-    box=null;place(null);dirty=true;note('');
-    load(track.value,0,true);
-  };
-  function point(e){
-    const r=frame.getBoundingClientRect();
-    return [clamp((e.clientX-r.left)/r.width,0,1),clamp((e.clientY-r.top)/r.height,0,1)];
-  }
-  frame.onpointerdown=e=>{
-    if(session||!v.videoWidth||e.button!==0||!e.isPrimary)return;
-    mask.className='';v.pause();frame.setPointerCapture(e.pointerId);anchor=point(e);
-  };
-  frame.onpointermove=e=>{
-    if(!anchor||!e.isPrimary)return;
-    const [x,y]=point(e),[a,b]=anchor;
-    box=[Math.min(a,x),Math.min(b,y),Math.abs(x-a),Math.abs(y-b)];
-    dirty=true;place(box);
-  };
-  frame.onlostpointercapture=()=>anchor=null;
-  $('resetBox').onclick=()=>{box=null;place(null);dirty=true};
-  function prepare(index,standby=false){
-    mask.className='';edit=index;dirty=false;note('');
-    const level=levels[index];
-    track.dataset.current=level?.track||'';
-    $('filter').value='';$('filter').oninput();
-    for(const k of controls){
-      if(k==='follow')$(k).checked=level?.follow||false;
-      else $(k).value=level?.[k]??({delay:2,style:'blur',removeAt:''}[k]??0);
-    }
-    box=level?.box||null;place(box);
-    $('deleteLevel').hidden=!level;
-    $('apply').textContent=level?'✓ Обновить уровень':'＋ Добавить уровень';
-    load(track.value,(standby?level?.start:level?.hide)||0);
-    if(standby&&level)mask.className='standby';
-    if(level&&!track.value)note('Песня отсутствует в библиотеке. Выберите замену.');
-    const tabs=$('levels');tabs.replaceChildren();
-    for(let i=0;i<=levels.length;i++){
-      const b=document.createElement('button');
-      b.textContent=i===levels.length?'＋ Уровень':'Уровень '+(i+1);
-      b.title=names.get(levels[i]?.track)||'';
-      if(i===index||(index===-1&&i===levels.length))b.className='chosen';
-      b.onclick=()=>{if(warn())prepare(i===levels.length?-1:i)};
-      tabs.append(b);
-    }
-  }
-  function read(){
-    const level={track:track.value,style:$('style').value,follow:$('follow').checked,box};
-    for(const k of times)level[k]=$(k).valueAsNumber;
-    const {start,hide,until,end,delay}=level;
-    if(!track.value||!v.videoWidth||loading||v.error){note('Сначала выберите доступное видео.');return}
-    if(!(0<=start&&start<=hide&&hide<until&&until<=end&&end<=v.duration+.01&&delay>=0&&delay<=10)){
-      note('Проверьте время. Слово должно попадать внутрь отрывка. Задержка от 0 до 10 секунд.');return
-    }
-    if(!box||Math.min(box[2],box[3])<.005){note('Обведите слово на кадре.');return}
-    if($('removeAt').value!==''){
-      level.removeAt=$('removeAt').valueAsNumber;
-      if(!(hide<level.removeAt&&level.removeAt<=end)){
-        note('Маску можно снять после начала скрытия и до конца отрывка.');return
+  function seek(media,at){
+    return new Promise((resolve,reject)=>{
+      function finish(e){
+        clearTimeout(limit);
+        media.onseeked=media.onerror=null;
+        if(e?.type==='seeked'&&media.readyState>=2)resolve();
+        else reject(Error('Видео недоступно. Проверьте файл и поддержку его формата в браузере.'));
       }
-    }
-    return level;
+      const limit=setTimeout(finish,12000);
+      media.onseeked=media.onerror=finish;
+      media.currentTime=at;
+    });
   }
-  function apply(){
-    const level=read();if(!level)return false;
-    if(edit<0&&levels.length>=100){note('В игре может быть до 100 уровней.');return false}
-    const index=edit<0?levels.length:edit;
-    levels[index]=level;changed=true;
-    prepare(index);note('Уровень готов. Сохраните игру или добавьте ещё один уровень.');return true;
+  function frameAt(media,item){
+    return new Promise((resolve,reject)=>{
+      const fail=()=>{clearTimeout(limit);reject(Error('Не удалось открыть видео из библиотеки.'))};
+      const limit=setTimeout(fail,15000);
+      media.onloadedmetadata=()=>{
+        clearTimeout(limit);media.onloadedmetadata=null;
+        if(!Number.isFinite(media.duration)||item.start>=media.duration||item.at>=media.duration)return fail();
+        seek(media,item.at).then(resolve,reject);
+      };
+      media.onerror=fail;
+      media.src=src(item);
+    });
   }
-  $('apply').onclick=apply;
-  $('deleteLevel').onclick=()=>{
-    if(edit>=0&&confirm('Удалить уровень из игры?')){
-      levels.splice(edit,1);changed=true;prepare(levels.length?0:-1);
+  function release(media){
+    media.pause();media.onerror=media.onseeked=media.onloadedmetadata=null;
+    media.removeAttribute('src');media.load();
+  }
+  // Decode only visible cards, with at most two simultaneous range requests.
+  async function thumbnail(card){
+    const media=document.createElement('video');
+    media.preload='metadata';media.muted=true;media.playsInline=true;
+    const item=card.episode;
+    try{
+      await frameAt(media,item);
+      if(!card.isConnected)return;
+      const canvas=card.querySelector('canvas'),ctx=canvas.getContext('2d');
+      const k=Math.min(canvas.width/media.videoWidth,canvas.height/media.videoHeight);
+      const w=media.videoWidth*k,h=media.videoHeight*k,x=(canvas.width-w)/2,y=(canvas.height-h)/2;
+      ctx.drawImage(media,x,y,w,h);
+      ctx.fillStyle='#102832';
+      for(const [a,b,c,d] of item.boxes)ctx.fillRect(x+a*w-1,y+b*h-1,c*w+2,d*h+2);
+    }catch{card.querySelector('small').textContent='Нет предпросмотра · '+textRange(item)}
+    finally{release(media)}
+  }
+  function pump(){
+    while(previewCount<2&&previewQueue.length&&!run){
+      const card=previewQueue.shift();if(!card.isConnected)continue;
+      previewCount++;
+      thumbnail(card).finally(()=>{previewCount--;pump()});
     }
-  };
-  async function api(method='GET',data){
-    const res=await fetch(root.dataset.root+'/saved',{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-    if(!res.ok)throw Error('Не удалось выполнить действие. Проверьте доступ и наличие песен.');
-    return res.json();
+  }
+  const observer=new IntersectionObserver(entries=>{
+    for(const e of entries)if(e.isIntersecting){
+      observer.unobserve(e.target);previewQueue.push(e.target);
+    }
+    pump();
+  });
+  function draw(){
+    observer.disconnect();previewQueue=[];$('Grid').replaceChildren();
+    const query=$('Search').value.trim().toLowerCase();
+    const visible=items.filter(item=>item.name.toLowerCase().includes(query));
+    $('Count').textContent=String(items.length);
+    message(!items.length?'Включите песню и нажмите «Добавить в игру» на панели проигрывателя.':
+      visible.length?'':'Нет эпизодов с таким названием.');
+    for(const item of visible){
+      const card=$('Tile').content.firstElementChild.cloneNode(true);
+      const btn=card.querySelector('.epCard');card.episode=item;
+      btn.querySelector('strong').textContent=item.name;btn.title=item.name;
+      btn.querySelector('small').textContent=item.available?textRange(item)+'  ·  '+(item.boxes.length===1?'1 область':item.boxes.length+' обл.'):'Файл не найден';
+      btn.querySelector('time').textContent=stamp(Math.ceil(item.end-item.start));
+      btn.disabled=!item.available;btn.onclick=()=>start(item);
+      card.querySelector('.epDelete').onclick=async()=>{
+        if(!confirm('Удалить эпизод «'+item.name+'» ('+textRange(item)+')? Песня останется в библиотеке.'))return;
+        try{await request(root+'/episodes','DELETE',{id:item.id});await refresh()}
+        catch(e){message(e.message)}
+      };
+      $('Grid').append(card);
+      if(item.available)observer.observe(card);
+    }
   }
   async function refresh(){
-    games=await api();
-    const list=$('library');list.length=1;
-    for(const g of games)list.add(new Option(g.name+' · '+g.levels.length,g.id));
-    list.value=id||'';
+    try{items=await request(root+'/episodes');draw()}catch(e){message(e.message)}
   }
-  function select(next){
-    if((dirty||changed)&&!confirm('Оставить игру без сохранения?')){$('library').value=id||'';return}
-    const g=games.find(item=>item.id===next);
-    id=g?.id||null;levels=structuredClone(g?.levels||[]);
-    $('gameName').value=g?.name||'';$('library').value=id||'';
-    $('removeGame').disabled=!id;changed=false;prepare(levels.length?0:-1,true);
-  }
-  $('library').onchange=()=>select(+$('library').value);
-  $('newGame').onclick=()=>select(null);
-  $('saveGame').onclick=async()=>{
-    const name=$('gameName').value.trim();
-    if(!name){note('Введите название игры.');$('gameName').focus();return}
-    if(dirty&&!apply())return;
-    if(!levels.length){note('Добавьте хотя бы один уровень.');return}
-    $('saveGame').disabled=true;
+  $('Search').oninput=draw;
+  window.addEventListener('focus',()=>{if(!run)refresh()});
+  window.addEventListener('pagehide',()=>{
+    if(run?.resume)fetch(base+'/pk_transport',{
+      method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({url:run.resume,action:'play'})
+    }).catch(()=>{});
+    stop();run=null;
+  });
+  window.addEventListener('pageshow',e=>{if(e.persisted){player.hidden=true;refresh()}});
+  $('Expand').onclick=async()=>{
     try{
-      id=(await api('POST',{id,name,levels})).id;
-      changed=false;$('removeGame').disabled=false;
-      await refresh();note('Игра сохранена.');
-    }catch(e){note(e.message)}finally{$('saveGame').disabled=false}
+      if(document.fullscreenElement)await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    }catch{message('Полноэкранный режим недоступен в этом браузере.')}
   };
-  $('removeGame').onclick=async()=>{
-    if(!id||!confirm('Удалить сохранённую игру?'))return;
-    try{await api('DELETE',{id});changed=dirty=false;select(null);await refresh()}catch(e){note(e.message)}
-  };
-  refresh().catch(e=>note(e.message));
-  window.addEventListener('beforeunload',e=>{if(changed||dirty){e.preventDefault();e.returnValue=''}});
-  // Compare edge patterns instead of raw colours, so lyric highlighting is less disruptive.
+  document.addEventListener('fullscreenchange',()=>$('Expand').textContent=document.fullscreenElement?'Свернуть':'На весь экран');
+  function fit(){
+    if(!v.videoWidth)return;
+    const scale=Math.min(player.clientWidth/v.videoWidth,player.clientHeight/v.videoHeight);
+    picture.style.width=scale*v.videoWidth+'px';picture.style.height=scale*v.videoHeight+'px';
+  }
+  new ResizeObserver(fit).observe(player);
+  function position(el,rect){
+    el.hidden=!rect;
+    if(rect)['left','top','width','height'].forEach((p,i)=>el.style[p]=100*rect[i]+'%');
+  }
   function tracker(rect){
     const c=document.createElement('canvas'),ctx=c.getContext('2d',{willReadFrequently:true});
     const W=c.width=480,H=Math.max(1,Math.round(W*v.videoHeight/v.videoWidth));
@@ -226,7 +152,8 @@
     for(let j=1;j<h-1;j+=Math.ceil(h/16))
       for(let i=1;i<w-1;i+=Math.ceil(w/36))offsets.push(j*W+i);
     let ref=null,miss=0;
-    return ()=>{
+    const x0=x,y0=y;
+    return (before=false)=>{
       ctx.drawImage(v,0,0,W,H);
       const pixels=ctx.getImageData(0,0,W,H).data;
       const edges=new Uint16Array(W*H);
@@ -255,105 +182,133 @@
       for(let dy=-12;dy<=12;dy+=2)for(let dx=-18;dx<=18;dx+=2)test(x+dx,y+dy);
       const cx=bx,cy=by;
       for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++)test(cx+i,cy+j);
+      if(before){
+        // Do not cover a different lyric line during the lead-in.
+        if(best<.41){x=x0;y=y0;return null}
+        return [bx/W,by/H,rect[2],rect[3]];
+      }
       if(best>.5){x=bx;y=by;miss=0}else if(++miss>=3)return null;
       return [x/W,y/H,rect[2],rect[3]];
     };
   }
-  function capture(rect){
-    const c=$('crop'),[x,y,w,h]=rect;
-    c.width=Math.max(1,Math.round(w*v.videoWidth));c.height=Math.max(1,Math.round(h*v.videoHeight));
-    c.getContext('2d').drawImage(v,x*v.videoWidth,y*v.videoHeight,c.width,c.height,0,0,c.width,c.height);
+  function prepare(s){
+    $('Crops').replaceChildren();
+    s.masks=s.item.boxes.map(rect=>{
+      const [x,y,w,h]=rect;
+      const c=document.createElement('canvas');
+      c.width=Math.max(1,Math.round(w*v.videoWidth));c.height=Math.max(1,Math.round(h*v.videoHeight));
+      c.getContext('2d').drawImage(v,x*v.videoWidth,y*v.videoHeight,c.width,c.height,0,0,c.width,c.height);
+      $('Crops').append(c);
+      const el=document.createElement('div');el.className='epCover';picture.append(el);
+      const follow=s.item.follow===false?null:tracker(rect);
+      follow?.(); // Use the exact selected word as the reference, not the first frame.
+      position(el,rect);
+      return {el,rect,follow};
+    });
   }
-  function reveal(){
-    if(!session)return;
-    session.revealed=true;place(null);
-    $('answer').hidden=false;
-    $('crop').hidden=!session.captured;
-    if(!session.captured)$('counter').textContent='Не удалось захватить слово. Повторите уровень.';
+  function reveal(s){
+    if(run!==s)return;
+    $('Status').textContent='';$('Answer').hidden=false;
+    s.masks.forEach(m=>m.el.hidden=true);
   }
-  function tick(){
-    const s=session;if(!s||s.finished)return;
-    const l=s.level,t=v.currentTime;
-    if(!v.seeking&&v.readyState>=2){
-      if(!s.revealed&&t>=l.hide&&t<l.end){
-        if(!s.captured){
-          capture(l.box);s.captured=true;
-          s.track=l.follow?tracker(l.box):null;
-          place(l.box);
+  function tick(s){
+    if(s!==run||s.finished)return;
+    const t=v.currentTime,item=s.item;
+    $('Progress').value=Math.max(0,(t-item.start)/(s.end-item.start));
+    if(t>=s.end-.012||v.ended){
+      s.finished=true;v.pause();$('Pause').hidden=true;
+      $('Progress').value=1;
+      $('Status').textContent='Сейчас откроется ответ…';
+      timer=setTimeout(()=>reveal(s),1000*(item.delay??2));return;
+    }
+    if(!v.seeking&&v.readyState>=2&&t-s.last>.06){
+      s.last=t;
+      for(const m of s.masks){
+        if(item.hide!=null&&t<item.hide){position(m.el,null);continue}
+        if(item.removeAt!=null&&t>=item.removeAt){position(m.el,null);continue}
+        if(t<item.at){
+          const early=m.follow && t<item.at-.15;
+          position(m.el,early?m.follow(true):m.rect);continue;
         }
-        if(l.removeAt!=null&&t>=l.removeAt){place(null);s.track=null}
-        if(s.track&&t-s.last>.055){
-          s.last=t;
-          const rect=s.track();place(rect);
-          if(!rect)s.track=null;
+        if(!m.lost){
+          const box=m.follow?m.follow():m.rect;
+          position(m.el,box);
+          if(!box)m.lost=true;
         }
-      }
-      if(!s.revealed&&t>=l.until+l.delay)reveal();
-      if(t>=l.end-.012||v.ended){
-        v.pause();s.finished=true;$('pauseGame').hidden=true;
-        if(!s.revealed)timeout=setTimeout(reveal,Math.max(0,(l.until+l.delay-l.end)*1000));
-        return;
       }
     }
-    raf=requestAnimationFrame(tick);
+    raf=requestAnimationFrame(()=>tick(s));
   }
-  function step(index){
-    clear();v.pause();place(null);
-    $('answer').hidden=true;$('pauseGame').hidden=false;
-    const s=session;
-    s.index=index;s.level=s.list[index];s.captured=s.revealed=s.finished=false;s.last=-1;
-    $('counter').textContent=(s.preview?'Проверка':'Уровень '+(index+1)+' / '+s.list.length)+'  ·  ✓ '+s.points;
-    mask.className=s.level.style;
-    // Cover the first frame of levels that start with the hidden word.
-    if(s.level.hide===s.level.start)place(s.level.box);
-    load(s.level.track,s.level.start);
+  function transport(url,action){return request(base+'/pk_transport','POST',{url,action})}
+  async function pauseSong(s){
+    const np=await request(base+'/now_playing');
+    if(run!==s||!np.now_playing_url||np.is_paused)return;
+    await transport(np.now_playing_url,'pause');
+    if(run!==s){await transport(np.now_playing_url,'play');return}
+    s.resume=np.now_playing_url;
+    await wait(1020);
   }
-  function start(list,preview){
-    if(!list.length){note('Добавьте уровень.');return}
-    if(list.some(l=>!names.has(l.track))){note('В игре есть недоступное видео. Замените его.');return}
-    note('');session={list,points:0,preview,returnAt:v.currentTime};
-    $('hud').hidden=false;$('hint').hidden=true;
-    $('result').hidden=true;stage.classList.add('playing');
-    $('yes').textContent=preview?'В редактор':'✓ Угадал';
-    $('no').hidden=preview;
-    step(0);
+  function stop(){
+    clearTimeout(timer);cancelAnimationFrame(raf);
+    if(run){
+      run.finished=true;v.onerror=null;release(v);v.remove();
+      picture.replaceChildren();picture.style.visibility='hidden';
+    }
+    $('Answer').hidden=true;
   }
-  function exit(){
-    if(!session)return;
-    clear();v.pause();
-    const at=session.returnAt;session=null;
-    if(document.fullscreenElement===stage)document.exitFullscreen().catch(()=>{});
-    $('hud').hidden=true;stage.classList.remove('playing');
-    mask.className='';place(box);load(track.value,at);
+  async function start(item,replay=false){
+    if(run&&!replay)return;
+    const resume=run?.resume;
+    stop();
+    const s=run={item,resume,last:-1,finished:false,ready:false};
+    player.hidden=false;picture.style.visibility='hidden';
+    $('Title').textContent=item.name;$('Pause').hidden=true;
+    $('Status').textContent='Загрузка…';$('Progress').value=0;
+    try{
+      if(!replay)await pauseSong(s);
+      if(run!==s)return;
+      picture.replaceChildren(v);
+      await frameAt(v,item);
+      if(run!==s)return;
+      s.end=Math.min(item.end,v.duration);
+      fit();prepare(s);
+      await seek(v,item.start);
+      if(run!==s)return;
+      picture.style.visibility='visible';s.ready=true;
+      $('Status').textContent='';$('Pause').hidden=false;
+      v.onerror=()=>{if(run===s)closePlayer('Не удалось воспроизвести видео.')};
+      tick(s);
+      try{await v.play()}catch{if(run===s)$('Pause').textContent='▶ Начать'}
+    }catch(e){if(run===s)closePlayer(e.message)}
   }
-  function judge(correct){
-    if(!session?.revealed)return;
-    if(session.preview){exit();return}
-    session.revealed=false;
-    if(correct)session.points++;
-    if(session.index+1<session.list.length){step(session.index+1);return}
-    clear();v.pause();session.finished=true;
-    $('answer').hidden=$('pauseGame').hidden=true;
-    $('result').hidden=false;
-    $('result').textContent='Угадано слов  ·  '+session.points+' из '+session.list.length;
-    $('counter').textContent='Игра завершена';
+  async function closePlayer(error){
+    const resume=run?.resume;
+    stop();run=null;player.hidden=true;pump();
+    if(error)message(error);
+    if(resume){
+      try{await transport(resume,'play')}catch{message('Проверьте воспроизведение основной песни.')}
+    }
   }
-  $('preview').onclick=()=>{const l=read();if(l)start([l],true)};
-  $('run').onclick=()=>{if(!dirty||apply())start(levels,false)};
-  $('again').onclick=()=>step(session.index);
-  $('yes').onclick=()=>judge(true);
-  $('no').onclick=()=>judge(false);
-  $('exitGame').onclick=exit;
-  $('full').onclick=async()=>{
-    try{if(document.fullscreenElement)await document.exitFullscreen();else await stage.requestFullscreen()}
-    catch{$('full').hidden=true}
+  function toggle(){
+    if(!run?.ready||run.finished)return;
+    if(!v.paused)v.pause();
+    else v.play().catch(()=>closePlayer('Видео не воспроизводится.'));
+  }
+  // Also enforce the stop point when the browser throttles animation frames.
+  v.ontimeupdate=v.onended=()=>{
+    if(run?.ready&&!run.finished&&(v.ended||v.currentTime>=run.end)){
+      cancelAnimationFrame(raf);tick(run);
+    }
   };
-  document.addEventListener('fullscreenchange',()=>$('full').textContent=document.fullscreenElement?'Свернуть':'На весь экран');
+  v.onplay=v.onpause=()=>$('Pause').textContent=v.paused?'▶ Продолжить':'Ⅱ Пауза';
+  $('Pause').onclick=toggle;
+  $('Back').onclick=$('Next').onclick=()=>closePlayer();
+  $('Repeat').onclick=()=>start(run.item,true);
   document.addEventListener('keydown',e=>{
-    if(!session||e.repeat)return;
-    if(e.key==='Escape')exit();
+    if(!run||e.repeat)return;
+    if(e.key==='Escape')closePlayer();
     if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle()}
   });
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)v.pause()});
-  prepare(-1);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&run)v.pause()});
+  refresh();
 })();

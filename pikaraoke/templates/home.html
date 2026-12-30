@@ -28,6 +28,8 @@ function pkSeekRemote(np) {
         if (!resp.ok) throw Error();
       } catch { showNotification('Перемотка недоступна. Обновите страницу и проверьте права управления.', 'is-warning'); }
     },text=>showNotification(text,'is-warning'));
+    window.pkEpisodeButton(root,()=>root.pkState,null,
+      text=>showNotification(text,'is-info'));
     // Keep the original restart and stop controls. The centre button replaces pause.
     const duplicate=document.getElementById('pause-resume')?.closest('a');
     if(duplicate) duplicate.style.display='none';
@@ -43,6 +45,7 @@ function pkSeekRemote(np) {
       Object.assign(restart.parentElement.style,{display:'flex',gap:'8px',fontSize:'0'});
     }
   }
+  root.pkState={...np};
   root.pkUrl=np.now_playing_url;
   root.pkDuration=np.now_playing_duration;
   root.pkBar.update(root.pkUrl,np.now_playing_position,root.pkDuration,np);
@@ -51,6 +54,7 @@ function pkSeekRemote(np) {
     window.pkSeekSocket=window.socket;
     window.pkSeekPosition=pos=>{
       const el=document.getElementById('pk-seek-remote');
+      if(el?.pkState)el.pkState.now_playing_position=pos;
       if(el?.pkBar && el.pkUrl) el.pkBar.update(el.pkUrl,pos,el.pkDuration);
     };
     window.socket.on('playback_position',window.pkSeekPosition);

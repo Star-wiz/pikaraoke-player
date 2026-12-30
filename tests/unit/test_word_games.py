@@ -1,4 +1,7 @@
-"""Game persistence, timing, access and video ranges."""
+"""Exercise the episode API against a temporary library and database."""
+
+import json
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -6,56 +9,74 @@ from flask import Flask
 
 from pikaraoke.routes import games
 
+URL = "/games/episodes"
+
 
 @pytest.fixture
-def game(tmp_path, monkeypatch):
+def episode(tmp_path, monkeypatch):
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"0123456789")
     app = Flask(__name__)
     app.register_blueprint(games.games_bp)
+    pc = SimpleNamespace(now_playing_url="/stream/test", is_playing=True,
+                         now_playing_filename=str(clip), now_playing_duration=60)
     app.config["KARAOKE_INSTANCE"] = SimpleNamespace(
-        download_path=str(tmp_path), song_manager=SimpleNamespace(songs=[str(clip)])
+        download_path=str(tmp_path), song_manager=SimpleNamespace(songs=[str(clip)]),
+        playback_controller=pc,
     )
     monkeypatch.setattr(games, "is_admin", lambda: True)
     monkeypatch.setattr(games, "get_data_directory", lambda: str(tmp_path))
-    with app.app_context():
-        key = next(games.tracks())[0]
-    level = dict(track=key, start=1, hide=2, until=3, end=6, delay=2,
-                 box=[.1, .7, .2, .1], style="blur", follow=True)
-    return app.test_client(), dict(name="Слова", levels=[level])
+    return app.test_client(), dict(url=pc.now_playing_url, start=7, at=9, end=14,
+                                   boxes=[[.1, .7, .2, .1], [.6, .7, .2, .1]])
 
 
-def test_game_lifecycle(game):
-    client, data = game
-    url = "/games/saved"
-    data["id"] = client.post(url, json=data).json["id"]
-    assert client.get(url).json == [data]
-    data["levels"].append(dict(data["levels"][0], style="block", removeAt=3.1))
-    assert client.post(url, json=data).status_code == 200
-    assert client.get(url).json == [data]
-    assert client.delete(url, json={"id": data["id"]}).status_code == 200
-    assert not client.get(url).json
+def test_single_collection(episode):
+    client, data = episode
+    info = client.post("/games/current", json={"url": data["url"]}).json
+    first = client.post(URL, json=data)
+    second = client.post(URL, json=dict(data, end=15))
+    assert first.status_code == second.status_code == 201
+    recent, original = client.get(URL).json
+    assert original["boxes"] == data["boxes"] and original["track"] == info["track"]
+    assert original["name"] == "clip" and "url" not in original and "levels" not in original
+    assert recent["end"] == 15
+    assert client.delete(URL, json=first.json).status_code == 200
+    assert client.get(URL).json == [recent]
+    assert client.delete(URL, json=first.json).status_code == 404
+
+
+def test_old_levels_import_once(episode, tmp_path):
+    client, data = episode
+    track = client.post("/games/current", json=data).json["track"]
+    level = dict(track=track, start=0, hide=1, until=3, end=5, box=data["boxes"][0])
+    with sqlite3.connect(tmp_path / "word-games.db") as db:
+        db.execute("CREATE TABLE games(id INTEGER PRIMARY KEY, name TEXT, levels TEXT)")
+        db.execute("INSERT INTO games(name,levels) VALUES(?,?)", ("Old", json.dumps([level, level])))
+    items = client.get(URL).json
+    assert len(items) == 2 and items[0]["at"] == 1
+    client.delete(URL, json={"id": items[0]["id"]})
+    assert len(client.get(URL).json) == 1
 
 
 @pytest.mark.parametrize("patch", [
-    dict(track="../secret.mp4"), dict(hide=4), dict(until=7), dict(start=-1), dict(removeAt=1), dict(removeAt=7),
-    dict(delay=20), dict(box=[.95, .2, .4, .2]), dict(box=[0, 0, 0, 0]),
-    dict(style="script"), dict(follow="yes"), dict(end=float("nan")),
+    dict(start=10), dict(end=9), dict(start=-1), dict(end=61), dict(at=16),
+    dict(boxes=[]), dict(boxes=[[.95, .2, .4, .2]]), dict(boxes=[[0, 0, 0, 0]]),
+    dict(boxes=[[0, 0, .2, .2]] * 17), dict(end=float("nan")), dict(start=False),
 ])
-def test_bad_levels_are_rejected(game, patch):
-    client, data = game
-    data["levels"][0].update(patch)
-    assert client.post("/games/saved", json=data).status_code == 400
-    assert not client.get("/games/saved").json
+def test_invalid_selection(episode, patch):
+    client, data = episode
+    assert client.post(URL, json=dict(data, **patch)).status_code == 400
+    assert not client.get(URL).json
 
 
-def test_range_and_access(game, monkeypatch):
-    client, data = game
-    url = "/games/video/" + data["levels"][0]["track"]
+def test_range_and_access(episode, monkeypatch):
+    client, data = episode
+    url = "/games/video/" + client.post("/games/current", json=data).json["track"]
     response = client.get(url, headers={"Range": "bytes=3-5"})
     assert response.status_code == 206 and response.data == b"345"
     assert client.get("/games/video/unknown").status_code == 404
-    assert client.post("/games/saved", json=data, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert client.post(URL, json=dict(data, url="/stream/old")).status_code == 409
+    assert client.post(URL, json=data, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     monkeypatch.setattr(games, "is_admin", lambda: False)
-    for endpoint in ["/games", "/games/saved", url]:
+    for endpoint in ["/games", URL, url]:
         assert client.get(endpoint).status_code == 403

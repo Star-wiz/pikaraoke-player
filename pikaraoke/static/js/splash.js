@@ -785,6 +785,7 @@ function pkSeekPlayer(video) {
   status.style.cssText='font:14px system-ui;color:#fee19a;text-align:center';
   const bar=pkSeekBar(panel,jump,note);
   panel.appendChild(status);
+  window.pkEpisodeButton(panel,()=>nowPlaying,video,text=>{show();note(text)});
   let hideTimer,msgTimer,retry,pending=null;
   const nextLabel=document.getElementById('up-next');
   function visibility(open){
@@ -799,7 +800,7 @@ function pkSeekPlayer(video) {
     return d>0?d:(Number.isFinite(video.duration)?video.duration:0);
   }
   function live(url){return !!url && url===currentVideoUrl && url===nowPlaying.now_playing_url && !video.ended;}
-  function active(){return live(currentVideoUrl)&&video.readyState>=1&&!showMenu;}
+  function active(){return !document.querySelector("#pkCapture")&&live(currentVideoUrl)&&video.readyState>=1&&!showMenu;}
   function refresh(){
     if(!active()){visibility(false);return;}
     bar.update(currentVideoUrl,pending?.goal??video.currentTime,duration(),nowPlaying);
