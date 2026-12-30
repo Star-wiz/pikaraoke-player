@@ -15,7 +15,10 @@ button.pk-add{display:block;margin:9px auto 0;padding:7px 16px;color:var(--accen
 #epShot{cursor:crosshair;touch-action:none;user-select:none}
 #epShot video,#epPicture video{width:100%;height:100%;display:block;object-fit:fill}
 #pkCapture:not(.ready) #epShot{visibility:hidden}
-.epCover{z-index:1;pointer-events:none}
+.epCover{z-index:1;cursor:pointer;touch-action:manipulation}
+.epCover:focus-visible{box-shadow:0 0 0 4px white}
+.epBurst{position:absolute;inset:0;z-index:2;pointer-events:none}
+.epBurst i{position:absolute;box-shadow:inset 0 0 0 1px currentColor}
 #epPicture{isolation:isolate}
 #epMarks{position:absolute;inset:0;pointer-events:none}
 .epCover{position:absolute;border-radius:5px;background:#14232d}
@@ -47,11 +50,19 @@ body:has(#episodes) .page-heading .title{color:#f2fafb}
 #epGrid .epDelete:hover{color:#ffa59d;border-color:#ffa59d}
 .epCard strong,.epCard small{display:block;margin:13px 15px 0;color:#f3f8fa;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .epCard small{color:#a0bacb;margin-top:5px}
-#epPlayer{background:black;align-items:center;justify-content:center}
+#epPlayer{padding-bottom:52px;box-sizing:border-box;background:black;align-items:center;justify-content:center}
 #epPlayer header{position:absolute;top:0;width:100%;background:linear-gradient(#000c,transparent)}
 #epTitle{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 #epPlayer header button{flex-shrink:0}
-#epPlayer progress{position:absolute;bottom:0;width:100%;height:5px;accent-color:var(--accent)}
+#epTransport{position:absolute;inset:auto 0 0;display:flex;align-items:center;gap:clamp(5px,1.4vw,20px);height:52px;padding:0 2vw;background:#101c26;font-variant-numeric:tabular-nums;font-size:clamp(11px,2vw,15px)}
+#epTransport button{padding:7px 4px;width:7em;flex:none;color:var(--accent)}
+#epProgress{flex:1;min-width:0;margin:0;height:32px;cursor:pointer;accent-color:var(--accent);touch-action:none}
+#epPlayer header{pointer-events:none}
+#epPlayer header button{pointer-events:auto}
+#epGrid .epEdit{position:absolute;right:51px;top:9px;background:#071219df;color:white;padding:6px 8px;display:grid;place-items:center}
+#epGrid .epEdit:hover{color:var(--accent)}
+#epPlayer #epAnswer{max-height:calc(100% - 132px)}
+#epStatus{pointer-events:none}
 #epStatus,#epAnswer{position:absolute;text-align:center;background:#0c1b25ed;border-radius:18px;padding:20px;max-width:96vw}
 #epStatus:empty{display:none}
 #epAnswer{animation:revealWord .3s ease-out;max-height:85vh;overflow:auto}

@@ -18,7 +18,7 @@ games_bp = Blueprint("games", __name__, url_prefix="/games")
 def require_host():
     if not is_admin():
         abort(403)
-    if request.method in ("POST", "DELETE"):
+    if request.method in ("POST", "PUT", "DELETE"):
         if not request.is_json or request.headers.get("Sec-Fetch-Site") == "cross-site":
             abort(403)
         if not request.content_length or request.content_length > 131072:
@@ -99,11 +99,12 @@ def number(value):
     return type(value) in (int, float) and 0 <= value <= 86400
 
 
-def checked_episode(data):
+def checked_episode(data, song=None):
     """Keep only validated coordinates and time markers, never video bytes."""
     if not isinstance(data, dict):
         abort(400)
-    song = current(data.get("url"))
+    if song is None:
+        song = current(data.get("url"))
     duration = song.pop("duration")
     start, at, end = (data.get(k) for k in ("start", "at", "end"))
     if not all(map(number, (start, at, end))) or not start <= at < end:
@@ -171,6 +172,44 @@ def notify_changed():
     socket = getattr(get_karaoke_instance(), "socketio", None)
     if socket:
         socket.emit("pk_episodes_changed")
+
+
+@games_bp.put("/episodes/<int:ident>")
+def edit_episode(ident):
+    """Update the selected card without trusting client paths or the current queue."""
+    if not 0 < ident < 2**63:
+        abort(404)
+    data = request.get_json()
+    if not isinstance(data, dict) or type(data.get("revision")) is not int:
+        abort(400)
+    with collection() as db:
+        row = db.execute("SELECT data FROM episodes WHERE id=?", (ident,)).fetchone()
+    if not row:
+        abort(404)
+    old = json.loads(row[0])
+    if data["revision"] != old.get("revision", 0):
+        abort(409)
+    for key, name, path in tracks():
+        if key == old["track"] and path.is_file() and path.resolve().is_relative_to(
+            Path(get_karaoke_instance().download_path).resolve()
+        ):
+            break
+    else:
+        abort(404)
+    from pikaraoke.lib.ffmpeg import get_media_duration
+
+    duration = get_media_duration(str(path))
+    song = dict(track=key, name=Path(name).stem, duration=None if duration is None else duration + .5)
+    updated = checked_episode(data, song)
+    updated["revision"] = data["revision"] + 1
+    if "delay" in old:
+        updated["delay"] = old["delay"]
+    with collection() as db:
+        if not db.execute("UPDATE episodes SET data=? WHERE id=? AND data=?",
+                          (json.dumps(updated), ident, row[0])).rowcount:
+            abort(409)
+    notify_changed()
+    return jsonify(id=ident)
 
 
 @games_bp.route("/episodes", methods=["GET", "POST", "DELETE"])

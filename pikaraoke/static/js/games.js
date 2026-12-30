@@ -103,6 +103,9 @@
       btn.querySelector('small').textContent=item.available?textRange(item)+'  ·  '+(item.boxes.length===1?'1 область':item.boxes.length+' обл.'):'Файл не найден';
       btn.querySelector('time').textContent=stamp(Math.ceil(item.end-item.start));
       btn.disabled=!item.available;btn.onclick=()=>start(item);
+      const pencil=card.querySelector('.epEdit');
+      pencil.disabled=!item.available;
+      pencil.onclick=()=>edit(item);
       card.querySelector('.epDelete').onclick=async()=>{
         if(!confirm('Удалить эпизод «'+item.name+'» ('+textRange(item)+')? Песня останется в библиотеке.'))return;
         try{await request(root+'/episodes','DELETE',{id:item.id});await refresh()}
@@ -134,7 +137,7 @@
   document.addEventListener('fullscreenchange',()=>$('Expand').textContent=document.fullscreenElement?'Свернуть':'На весь экран');
   function fit(){
     if(!v.videoWidth)return;
-    const scale=Math.min(player.clientWidth/v.videoWidth,player.clientHeight/v.videoHeight);
+    const scale=Math.min(player.clientWidth/v.videoWidth,Math.max(1,player.clientHeight-52)/v.videoHeight);
     picture.style.width=scale*v.videoWidth+'px';picture.style.height=scale*v.videoHeight+'px';
   }
   new ResizeObserver(fit).observe(player);
@@ -225,60 +228,135 @@
       // A hidden element still needs geometry before the first visible frame.
       position(el,rect);
       el.hidden=true;
-      s.masks.push({el,rect,follow,windowTimes});
+      const m={el,rect,follow,windowTimes};
+      el.tabIndex=0;el.role='button';el.title='Открыть блок '+num;
+      el.onclick=()=>{
+        if(run!==s||el.hidden)return;
+        m.peek=v.currentTime;
+        shatter(m);
+      };
+      el.onkeydown=e=>{
+        if(e.code==='Space'||e.key==='Enter'){
+          e.preventDefault();e.stopPropagation();el.click();
+        }
+      };
+      s.masks.push(m);
     }
   }
+  // Scatter a grid of rotating facets, with brighter edges and a short gravity arc.
+  function shatter(m){
+    const el=m.el;
+    if(el.hidden)return;
+    const x=el.offsetLeft,y=el.offsetTop,w=el.offsetWidth,h=el.offsetHeight;
+    el.hidden=true;
+    if(!w||!h||!el.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const tint=el.style.getPropertyValue('--block-color');
+    const cols=Math.min(14,Math.max(5,Math.round(w/16)));
+    const rows=Math.min(7,Math.max(3,Math.round(h/16)));
+    const dx=w/cols,dy=h/rows;
+    const cloud=document.createElement('div');
+    cloud.className='epBurst';
+    picture.append(cloud);
+    for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){
+      const shard=document.createElement('i');
+      const edge=!i||!j||i===cols-1||j===rows-1;
+      const bright=edge||Math.random()<.32;
+      Object.assign(shard.style,{left:x+i*dx+'px',top:y+j*dy+'px',width:dx+1+'px',height:dy+1+'px',
+        background:bright?tint:'#172d40',color:tint,
+        clipPath:Math.random()<.5?'polygon(0 0,100% 12%,70% 100%,0 85%)':'polygon(25% 0,100% 0,94% 90%,0 100%)'});
+      cloud.append(shard);
+      const angle=Math.atan2((j+.5)/rows-.5,(i+.5)/cols-.5)+(Math.random()-.5)*1.4;
+      const speed=(.35+Math.random()*.75)*Math.min(150,55+h*.65);
+      const vx=Math.cos(angle)*speed,vy=Math.sin(angle)*speed-24;
+      const spin=(Math.random()-.5)*540;
+      const pose=(t,k)=>'translate('+vx*t+'px,'+(vy*t+42*t*t)+'px) rotate('+spin*t+'deg) scale('+k+')';
+      shard.animate([{transform:pose(0,1),opacity:1},
+        {transform:pose(.65,bright ? .43 : .29),opacity:bright ? .98 : .65,offset:.44},
+        {transform:pose(1,0),opacity:0}],{duration:300+Math.random()*135,fill:'forwards'});
+    }
+    setTimeout(()=>cloud.remove(),455);
+  }
   function reveal(s){
-    if(run!==s)return;
+    if(run!==s||!s.finished)return;
     $('Status').textContent='';$('Answer').hidden=false;
+    s.masks.forEach(shatter);
+  }
+  const slider=$('Progress');
+  function clock(t){
+    const d=Math.round(t*10);
+    return Math.floor(d/600)+':'+String(Math.floor(d/10)%60).padStart(2,'0')+'.'+d%10;
+  }
+  function render(s,t,seeking=false){
+    const item=s.item;
+    v.volume=window.pkEpisodeFX.gain(t,item.start,s.end);
+    if(!s.drag)slider.value=t-item.start;
+    $('Elapsed').textContent=clock(Math.max(0,Math.min(s.end,t)-item.start));
+    if(!item.windows&&!seeking&&(v.seeking||v.readyState<2||t-s.last<.06))return;
+    s.last=t;
     for(const m of s.masks){
-      if(m.el.hidden)continue;
-      if(!m.el.animate){m.el.hidden=true;continue}
-      const fade=m.el.animate([{opacity:getComputedStyle(m.el).opacity},{opacity:0}],
-        {duration:500,easing:'ease-in-out',fill:'forwards'});
-      fade.onfinish=()=>{m.el.hidden=true};
+      if(m.peek!=null){
+        if(t>=m.peek-.001){m.el.hidden=true;continue}
+        m.peek=null;
+      }
+      const [from,,to]=m.windowTimes??[item.hide??item.start,item.at,item.removeAt??s.end];
+      if(t<from){m.el.hidden=true;continue}
+      if(to<s.end&&t>=to){
+        if(seeking)m.el.hidden=true;
+        else shatter(m);
+        continue;
+      }
+      if(m.windowTimes||!m.follow){m.el.hidden=false;continue}
+      if(seeking){m.lost=false;position(m.el,m.rect);continue}
+      if(m.lost)continue;
+      const early=t<item.at-.15;
+      const box=m.follow(early);
+      if(box)position(m.el,box);
+      else if(early)m.el.hidden=true;
+      else{shatter(m);m.lost=true}
     }
   }
   function tick(s){
-    if(s!==run||s.finished)return;
-    const t=v.currentTime,item=s.item;
-    v.volume=window.pkEpisodeFX.gain(t,item.start,s.end);
-    $('Progress').value=Math.max(0,(t-item.start)/(s.end-item.start));
-    if(item.windows){
-      // Explicit intervals are authoritative, just as in the editor preview.
-      for(const m of s.masks){
-        const [from,,to]=m.windowTimes;
-        // On a frozen final frame keep the answer covered until reveal().
-        window.pkEpisodeFX.cover(m.el,t,from,to>=s.end?Infinity:to);
-      }
-    }
-    if(t>=s.end-.012||v.ended){
-      s.finished=true;v.volume=0;v.pause();$('Pause').hidden=true;
-      $('Progress').value=1;
+    if(s!==run||s.finished||s.drag)return;
+    const t=v.currentTime;
+    render(s,t);
+    if(t>=s.end-.005||v.ended){
+      s.finished=true;v.volume=0;v.pause();
+      slider.value=slider.max;
+      $('Pause').textContent='↻ Сначала';
       $('Status').textContent='Сейчас откроется ответ…';
-      timer=setTimeout(()=>reveal(s),1000*(item.delay??2));return;
-    }
-    if(!item.windows&&!v.seeking&&v.readyState>=2&&t-s.last>.06){
-      s.last=t;
-      for(const m of s.masks){
-        if(item.hide!=null&&t<item.hide){position(m.el,null);continue}
-        if(item.removeAt!=null&&t>=item.removeAt){
-          if(!m.lost)window.pkEpisodeFX.cover(m.el,t,item.hide??item.start,item.removeAt);
-          continue;
-        }
-        if(t<item.at){
-          const early=m.follow && t<item.at-.15;
-          position(m.el,early?m.follow(true):m.rect);continue;
-        }
-        if(!m.lost){
-          const box=m.follow?m.follow():m.rect;
-          position(m.el,box);
-          if(!box)m.lost=true;
-        }
-      }
+      timer=setTimeout(()=>reveal(s),1000*(s.item.delay??2));return;
     }
     raf=requestAnimationFrame(()=>tick(s));
   }
+  function scrub(s){
+    clearTimeout(timer);cancelAnimationFrame(raf);
+    picture.querySelectorAll('.epBurst').forEach(el=>el.remove());
+    $('Status').textContent='';$('Answer').hidden=true;
+    s.finished=false;
+    const target=s.item.start+Number(slider.value);
+    v.currentTime=target;
+    render(s,target,true);
+    $('Pause').textContent='▶ Пуск';
+  }
+  function beginScrub(){
+    if(!run?.ready||run.drag)return;
+    run.drag={resume:!v.paused};
+    v.pause();clearTimeout(timer);cancelAnimationFrame(raf);
+  }
+  function finishScrub(){
+    const s=run;
+    if(!s?.drag)return;
+    const {resume}=s.drag;
+    scrub(s);s.drag=null;
+    tick(s);
+    if(resume&&!s.finished)v.play().catch(()=>{});
+  }
+  slider.onpointerdown=e=>{
+    if(e.button!==0)return;
+    beginScrub();slider.setPointerCapture(e.pointerId);
+  };
+  slider.oninput=()=>{beginScrub();if(run?.drag)scrub(run)};
+  slider.onchange=slider.onpointerup=slider.onlostpointercapture=slider.onpointercancel=slider.onblur=finishScrub;
   function transport(url,action){return request(base+'/pk_transport','POST',{url,action})}
   async function pauseSong(s){
     const np=await request(base+'/now_playing');
@@ -287,6 +365,22 @@
     if(run!==s){await transport(np.now_playing_url,'play');return}
     s.resume=np.now_playing_url;
     await wait(1020);
+  }
+  async function edit(item){
+    if(run)return;
+    const s=run={editing:true};
+    try{
+      await pauseSong(s);
+      if(run===s)await window.pkEditEpisode(item);
+    }catch(e){s.error=e.message}
+    finally{
+      if(run===s){
+        run=null;
+        await refresh();
+        if(s.error)message(s.error);
+        if(s.resume)try{await transport(s.resume,'play')}catch{message('Для продолжения песни нажмите ▶')}
+      }
+    }
   }
   function stop(){
     clearTimeout(timer);cancelAnimationFrame(raf);
@@ -301,7 +395,7 @@
     const resume=run?.resume;
     stop();
     const s=run={item,resume,last:-1,finished:false,ready:false};
-    player.hidden=false;picture.style.visibility='hidden';
+    player.hidden=false;picture.style.visibility='hidden';$('Transport').hidden=true;
     $('Title').textContent=item.name;$('Pause').hidden=true;
     $('Status').textContent='Загрузка…';$('Progress').value=0;
     try{
@@ -315,6 +409,9 @@
       if(run!==s)return;
       await seek(v,item.start);
       if(run!==s)return;
+      slider.max=s.end-item.start;slider.value=0;
+      $('Length').textContent=clock(s.end-item.start);
+      $('Transport').hidden=false;
       s.ready=true;
       $('Status').textContent='';$('Pause').hidden=false;
       v.onerror=()=>{if(run===s)closePlayer('Не удалось воспроизвести видео.')};
@@ -332,22 +429,26 @@
     }
   }
   function toggle(){
-    if(!run?.ready||run.finished)return;
+    if(!run?.ready||run.drag)return;
+    if(run.finished){slider.value=0;scrub(run);tick(run)}
     if(!v.paused)v.pause();
-    else v.play().catch(()=>closePlayer('Видео не воспроизводится.'));
+    else {
+      const s=run;
+      v.play().catch(e=>{if(run===s&&e.name!=='AbortError')closePlayer('Видео не воспроизводится.')});
+    }
   }
   // Also enforce the stop point when the browser throttles animation frames.
   v.ontimeupdate=v.onended=()=>{
-    if(run?.ready&&!run.finished&&(v.ended||v.currentTime>=run.end)){
+    if(run?.ready&&!run.drag&&!run.finished&&(v.ended||v.currentTime>=run.end)){
       cancelAnimationFrame(raf);tick(run);
     }
   };
-  v.onplay=v.onpause=()=>$('Pause').textContent=v.paused?'▶ Продолжить':'Ⅱ Пауза';
+  v.onplay=v.onpause=()=>$('Pause').textContent=run?.finished?'↻ Сначала':v.paused?'▶ Пуск':'Ⅱ Пауза';
   $('Pause').onclick=toggle;
   $('Back').onclick=$('Next').onclick=()=>closePlayer();
   $('Repeat').onclick=()=>start(run.item,true);
   document.addEventListener('keydown',e=>{
-    if(!run||e.repeat)return;
+    if(!run||run.editing||e.repeat)return;
     if(e.key==='Escape')closePlayer();
     if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle()}
   });

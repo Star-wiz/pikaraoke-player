@@ -12,15 +12,11 @@
     gain(t,start,end){
       const fade=Math.min(.5,(end-start)/2);
       return fade>0?smooth(clamp(Math.min(t-start,end-t)/fade,0,1)):0;
-    },
-    cover(el,t,from,to){
-      const opacity=t<from?0:1-smooth(clamp((t-to)/.5,0,1));
-      el.hidden=!opacity;
-      el.style.opacity=String(opacity);
     }
   };
-  async function post(path,body){
-    const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  async function post(path,body,method='POST'){
+    const r=await fetch(base+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(method==='PUT'&&[404,409].includes(r.status))throw Error('Эпизод изменился или недоступен. Откройте карточку заново.');
     if(!r.ok)throw Error(({403:'Войдите как администратор PiKaraoke.',409:'Песня меняется. Повторите позже.',
       415:'Для игры нужна песня с видео из библиотеки.'})[r.status]||'Проверьте границы эпизода и соединение.');
     return r.status===204?null:r.json();
@@ -90,7 +86,8 @@
     };
   }
   window.pkEpisodeButton=button;
-  function capture({at,url,song,state}){
+  window.pkEditEpisode=item=>capture({at:item.at,song:item,item,state:()=>null});
+  function capture({at,url,song,state,item}){
     return new Promise((resolve,reject)=>{
       const ui=document.createElement('div');
       ui.id='pkCapture';ui.className='ep-ui';
@@ -122,6 +119,10 @@
         </footer>`;
       document.body.append(ui);
       const $=id=>ui.querySelector('#ep'+id);
+      if(item){
+        ui.querySelector('header b').textContent='Редактирование эпизода';
+        $('Save').textContent='Сохранить';
+      }
       const v=ui.querySelector('video'),shot=$('Shot'),regions=[];
       const fix=n=>Math.round(n*10)/10;
       const tip=text=>$('Tip').textContent=text;
@@ -134,7 +135,7 @@
       });
       const timeout=setTimeout(()=>finish('Не удалось открыть видео.'),15000);
       const stopAudio=window.pkPreviewAudio(v,text=>tip(text));
-      const monitor=setInterval(()=>{
+      const monitor=item?null:setInterval(()=>{
         if(state()?.now_playing_url!==url&&!busy)finish('Песня сменилась. Эпизод не добавлен.');
       },500);
       function finish(error){
@@ -274,6 +275,19 @@
         total=Math.floor(10*Math.min(v.duration,song.duration||Infinity))/10;
         if(!Number.isFinite(total)||total<.3||!v.videoWidth)return finish('Проверьте длительность видео.');
         t=clamp(at,0,total-.1);a=Math.max(0,fix(t-5));b=Math.min(total,fix(t+4));
+        if(item){
+          a=item.start;b=Math.min(total,item.end);
+          if(b-a<.199)return finish('Фрагмент выходит за пределы видео.');
+          for(const [i,box] of item.boxes.entries()){
+            const num=item.block_ids?.[i]??i+1;
+            const [from,sample,to]=item.windows?.[i]??[item.hide??a,item.at,item.removeAt??b];
+            const el=document.createElement('div');
+            $('Marks').append(el);place(el,box);
+            const m={el,box,from,sample,to,num,color:palette[num-1]};
+            regions.push(m);addTrack(m);
+          }
+          trim();select(0);$('Tracks').scrollTop=0;t=regions[0].sample;
+        }
         fit();layout();v.currentTime=t;
       };
       v.onseeked=()=>{
@@ -400,19 +414,47 @@
         return [clamp((e.clientX-r.left)/r.width,0,1),clamp((e.clientY-r.top)/r.height,0,1)];
       }
       function rect(e){
-        const [x,y]=point(e),[u,w]=drag.point;
-        return [Math.min(x,u),Math.min(y,w),Math.abs(x-u),Math.abs(y-w)];
+        const [x,y]=point(e),[u,v0]=drag.point;
+        if(drag.move){
+          const [l,top,w,h]=drag.m.box;
+          return [clamp(l+x-u,0,1-w),clamp(top+y-v0,0,1-h),w,h];
+        }
+        return [Math.min(x,u),Math.min(y,v0),Math.abs(x-u),Math.abs(y-v0)];
+      }
+      function handleAt(e){
+        const m=active();
+        if(!m)return null;
+        const [x,y]=point(e),[l,u,w,h]=m.box;
+        const mx=7/shot.clientWidth,my=7/shot.clientHeight;
+        if(x<l-mx||x>l+w+mx||y<u-my||y>u+h+my)return null;
+        const right=x>l+w/2,bottom=y>u+h/2;
+        const edgeX=Math.abs(x-(right?l+w:l))<=mx;
+        const edgeY=Math.abs(y-(bottom?u+h:u))<=my;
+        if(!edgeX&&!edgeY)return null;
+        const corner=edgeX&&edgeY;
+        return {m,el:m.el,point:corner?[right?l:l+w,bottom?u:u+h]:[x,y],move:!corner,
+          cursor:corner?(right===bottom?'nwse-resize':'nesw-resize'):'move'};
       }
       shot.onpointerdown=e=>{
         if(!e.isPrimary||e.button!==0||busy||sliding||v.seeking||!total)return;
         pause();t=v.currentTime;paint();shot.setPointerCapture(e.pointerId);
+        drag=handleAt(e);
+        if(drag)return;
         const el=document.createElement('div');el.className='chosen';
         el.style.setProperty('--color',nextColor()||'#fff');
         $('Marks').append(el);drag={point:point(e),el};
       };
-      shot.onpointermove=e=>{if(drag&&e.isPrimary)place(drag.el,rect(e))};
+      shot.onpointermove=e=>{
+        if(drag&&e.isPrimary)place(drag.el,rect(e));
+        else if(!drag)shot.style.cursor=handleAt(e)?.cursor||'crosshair';
+      };
       shot.onpointerup=e=>{
         if(!drag||!e.isPrimary)return;
+        if(drag.m){
+          const box=rect(e),m=drag.m;
+          if(Math.min(box[2],box[3])>=.005)m.box=box;
+          place(m.el,m.box);drag=null;return;
+        }
         const box=rect(e),{el,point:[x,y]}=drag;drag=null;
         if(Math.min(box[2],box[3])<.005||regions.length>=16){
           el.remove();
@@ -429,7 +471,7 @@
         const m={el,box,from,to,sample:t,color,num};
         place(el,box);regions.push(m);addTrack(m);
       };
-      shot.onpointercancel=()=>{drag?.el.remove();drag=null};
+      shot.onpointercancel=()=>{if(drag?.m)place(drag.el,drag.m.box);else drag?.el.remove();drag=null};
       $('Undo').onclick=()=>{
         if(sliding)return;
         const [old]=regions.splice(selected,1);old.el.remove();old.row.remove();old.stripe.parentNode.remove();
@@ -439,12 +481,13 @@
       $('Save').onclick=async()=>{
         pause();busy=true;$('Cancel').disabled=true;layout();
         try{
-          await post('/games/episodes',{url,start:a,end:b,at:regions[0].sample,
+          const endpoint='/games/episodes'+(item?'/'+item.id:'');
+          await post(endpoint,{url,revision:item?(item.revision??0):undefined,start:a,end:b,at:regions[0].sample,
             block_ids:regions.map(m=>m.num),
-            boxes:regions.map(m=>m.box),windows:regions.map(m=>[m.from,m.sample,m.to])});
+            boxes:regions.map(m=>m.box),windows:regions.map(m=>[m.from,m.sample,m.to])},item?'PUT':'POST');
           finish();
           const toast=document.createElement('div');toast.className='epToast';
-          toast.textContent='✓ Эпизод добавлен в «Игры»';document.body.append(toast);
+          toast.textContent=item?'✓ Эпизод сохранён':'✓ Эпизод добавлен в «Игры»';document.body.append(toast);
           setTimeout(()=>toast.remove(),2400);
         }catch(e){busy=false;$('Cancel').disabled=false;layout();tip(e.message)}
       };

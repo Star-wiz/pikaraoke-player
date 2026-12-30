@@ -124,3 +124,27 @@ def test_block_ids_preserve_colors_after_deleting_a_box(episode):
     assert client.get(URL).json[0]["block_ids"] == [3, 1]
     for ids in ([1], [1, 1], [0, 1], [17, 2], [True, 2], [[], 2], "12"):
         assert client.post(URL, json=dict(saved, block_ids=ids)).status_code == 400
+
+
+def test_edit_saved_card_without_playing_song(episode, monkeypatch):
+    client, data = episode
+    ident = client.post(URL, json=data).json["id"]
+    pc = client.application.config["KARAOKE_INSTANCE"].playback_controller
+    pc.now_playing_filename = pc.now_playing_url = None
+    pc.is_playing = False
+    monkeypatch.setattr("pikaraoke.lib.ffmpeg.get_media_duration", lambda path: 60)
+    endpoint = f"{URL}/{ident}"
+    edit = dict(data, start=4, revision=0, windows=[[4, 5, 7], [6, 8, 10]], block_ids=[4, 2])
+    original = client.get(URL).json[0]
+    assert client.put(endpoint, json=dict(edit, boxes=[])).status_code == 400
+    assert client.put(endpoint, json=dict(edit, end=62)).status_code == 400
+    assert client.put(endpoint, json=edit, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert client.get(URL).json == [original]
+    assert client.put(endpoint, json=dict(edit, track="unrelated")).status_code == 200
+    card, = client.get(URL).json
+    assert card["id"] == ident and card["track"] == original["track"]
+    assert card["start"] == 4 and card["revision"] == 1 and card["block_ids"] == [4, 2]
+    assert client.put(endpoint, json=edit).status_code == 409
+    assert client.get(URL).json == [card]
+    client.delete(URL, json={"id": ident})
+    assert client.put(endpoint, json=edit).status_code == 404

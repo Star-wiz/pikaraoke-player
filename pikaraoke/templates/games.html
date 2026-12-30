@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% block scripts %}
-<script defer src="{{ url_for('static', filename='js/games.js', v='2.8') }}"></script>
+<script defer src="{{ url_for('static', filename='js/games.js', v='2.9') }}"></script>
 {% endblock %}
 {% block heading_action %}
 <span id="epCount"></span>
@@ -17,17 +17,24 @@
         <span class="epArt"><canvas width="400" height="225"></canvas><i aria-hidden="true"></i><time></time></span>
         <strong></strong><small></small>
       </button>
+      <button class="epEdit" aria-label="Редактировать эпизод" title="Редактировать эпизод">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 16 17 3l4 4-13 13-5 1zM14 6l4 4"/></svg>
+      </button>
       <button class="epDelete" aria-label="Удалить эпизод" title="Удалить эпизод">×</button>
     </article>
   </template>
   <div id="epPlayer" role="dialog" aria-label="Эпизод" hidden>
     <div id="epPicture"><video id="epVideo" playsinline disablepictureinpicture></video></div>
-    <header><button id="epBack">‹ Все эпизоды</button><span id="epTitle"></span><button id="epPause">Ⅱ Пауза</button></header>
+    <header><button id="epBack">‹ Все эпизоды</button><span id="epTitle"></span></header>
     <div id="epStatus" role="status"></div>
     <div id="epAnswer" hidden><strong>Ответ</strong><div id="epCrops"></div>
       <button id="epRepeat">↻ Ещё раз</button> <button class="primary" id="epNext">К эпизодам</button>
     </div>
-    <progress id="epProgress" value="0" max="1"></progress>
+    <div id="epTransport" hidden>
+      <button id="epPause">Ⅱ Пауза</button><span id="epElapsed"></span>
+      <input id="epProgress" type="range" min="0" value="0" max="1" step="0.01" aria-label="Перемотка эпизода">
+      <span id="epLength"></span>
+    </div>
   </div>
 </main>
 {% endblock %}
